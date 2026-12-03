@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import logoImage from '../../assets/logo.png'
 import ClarityProductHighlights from './ClarityProductHighlights'
 import { CLARITY_DELIVERY_PROMISE } from '../../utils/landingPresentation'
-import { getBlackFridayTimeLeft } from '../../utils/blackFriday'
+import { getOfferTimeLeft } from '../../utils/christmasOffer'
 import './LandingClarity.css'
 
 const formatFcfa = (value) => {
@@ -23,7 +23,7 @@ const LineIcon = ({ kind, className = '' }) => {
   return <svg className={className} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[kind]}</svg>
 }
 
-// Black Friday offer (utils/blackFriday.js). `offer` is null outside the offer, and every
+// Christmas offer (utils/christmasOffer.js). `offer` is null outside the offer, and every
 // element below then renders nothing.
 // The saving is shown as an amount, never as a percentage.
 const offerSaving = (offer, unit = true) => `−${formatFcfa(offer.saving)}${unit ? '\u00a0FCFA' : ''}`
@@ -40,20 +40,20 @@ const OfferTimer = ({ endsAt, placement, visible = true }) => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [])
-  const left = getBlackFridayTimeLeft(endsAt, now)
+  const left = getOfferTimeLeft(endsAt, now)
   if (!left) return null
   if (placement === 'bar') {
     const text = `${left.days}\u00a0j ${twoDigits(left.hours)}\u00a0h ${twoDigits(left.minutes)}\u00a0min ${twoDigits(left.seconds)}\u00a0s`
     return (
-      <div className={`clarity-bf-bar-timer${visible ? ' is-visible' : ''}`} aria-hidden={!visible}>
-        Prix Black Friday&nbsp;: encore <b>{text}</b>
+      <div className={`clarity-offer-bar-timer${visible ? ' is-visible' : ''}`} aria-hidden={!visible}>
+        Prix de Noël&nbsp;: encore <b>{text}</b>
       </div>
     )
   }
   return (
-    <div className="clarity-bf-timer">
+    <div className="clarity-offer-timer">
       <span>Fin de l’offre dans</span>
-      <span className="clarity-bf-cells" role="timer">
+      <span className="clarity-offer-cells" role="timer">
         <span><b>{twoDigits(left.days)}</b>j</span>
         <span><b>{twoDigits(left.hours)}</b>h</span>
         <span><b>{twoDigits(left.minutes)}</b>min</span>
@@ -63,10 +63,27 @@ const OfferTimer = ({ endsAt, placement, visible = true }) => {
   )
 }
 
-// Corner tag on the product gallery.
+// Ribbon tag on the product gallery.
 export const ClarityOfferTag = ({ offer }) => (offer ? (
-  <div className="clarity-bf-tag"><span>Black Friday</span><b>{offerSaving(offer)}</b></div>
+  <div className="clarity-offer-tag"><span>Noël</span><b>{offerSaving(offer)}</b></div>
 ) : null)
+
+// Gold bow on top of the price panel, where its ribbon starts: the panel is a wrapped gift box.
+const OfferBow = () => (
+  <svg className="clarity-offer-bow" viewBox="0 0 48 28" aria-hidden="true">
+    <defs>
+      <linearGradient id="clarity-offer-gold" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#f9e3a0" /><stop offset="1" stopColor="#c9962e" />
+      </linearGradient>
+    </defs>
+    <path d="M24 15L15.5 27.5L20.8 27.5L24 20.5L27.2 27.5L32.5 27.5Z" fill="#c9962e" stroke="#a8791f" strokeWidth=".6" />
+    <path d="M24 14C16 1 3 1 3.5 10C4 18 16 17.5 24 14Z" fill="url(#clarity-offer-gold)" stroke="#a8791f" strokeWidth=".8" />
+    <path d="M24 14C32 1 45 1 44.5 10C44 18 32 17.5 24 14Z" fill="url(#clarity-offer-gold)" stroke="#a8791f" strokeWidth=".8" />
+    <path d="M20.5 13C15.5 6.5 8.5 6.5 8.5 10C8.5 13.5 15 14 20.5 13Z" fill="#a8791f" opacity=".45" />
+    <path d="M27.5 13C32.5 6.5 39.5 6.5 39.5 10C39.5 13.5 33 14 27.5 13Z" fill="#a8791f" opacity=".45" />
+    <rect x="20" y="9.3" width="8" height="9.4" rx="2.6" fill="#f2c65e" stroke="#a8791f" strokeWidth=".8" />
+  </svg>
+)
 
 export const ClarityHeader = ({ onHome }) => (
   <header className="clarity-header">
@@ -87,15 +104,16 @@ export const ClaritySummary = ({ name, price, isBundle = false, highlights, spec
       <h1 className="product-title clarity-title">{name}</h1>
       <ClarityProductHighlights copy={highlights} />
       {offer ? (
-        <div className="clarity-bf-panel" ref={offerRef}>
-          <div className="clarity-bf-panel-top">
+        <div className="clarity-offer-panel" ref={offerRef}>
+          <OfferBow />
+          <div className="clarity-offer-panel-top">
             <div>
-              <span className="clarity-bf-label">Prix Black Friday</span>
-              <div className="clarity-bf-price">
+              <span className="clarity-offer-label">Prix de Noël</span>
+              <div className="clarity-offer-price">
                 <strong>{formatFcfa(price)}</strong><span>FCFA</span>
               </div>
             </div>
-            <div className="clarity-bf-saving">
+            <div className="clarity-offer-saving">
               <UsualPrice offer={offer} unit />
               <b>{offerSaving(offer)}</b>
             </div>
@@ -147,7 +165,7 @@ export const ClarityPurchaseBar = ({ price, onOrder, quantity = 1, offer = null,
       {offer && <OfferTimer endsAt={offer.endsAt} placement="bar" visible={showOfferTimer} />}
       <div className="clarity-purchase-row">
         <div className={`clarity-purchase-price${offer ? ' has-offer' : ''}`}>
-          {offer && <span className="clarity-bf-was"><UsualPrice offer={offer} /><b>{offerSaving(offer, false)}</b></span>}
+          {offer && <span className="clarity-offer-was"><UsualPrice offer={offer} /><b>{offerSaving(offer, false)}</b></span>}
           <strong>{formatFcfa(price)} <span>FCFA</span></strong>
           <span>Paiement à la livraison</span>
         </div>

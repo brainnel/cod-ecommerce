@@ -41,7 +41,7 @@ import { clampCheckoutQuantity } from '../utils/checkoutQuantity';
 import { isClarityLanding, getStoredLandingReviews, buildProductSpecRows } from '../utils/landingPresentation';
 import { getCheckoutOptimizationAssignment, getProductClarityCopy } from '../utils/checkoutOptimizationExperiment';
 import { ClarityHeader, ClaritySummary, ClarityPurchaseBar, ClarityAftercare, ClarityReviews, ClaritySpecs, ClarityOfferTag } from './landing/LandingClarity';
-import { getBlackFridayOffer } from '../utils/blackFriday';
+import { getChristmasOffer } from '../utils/christmasOffer';
 import LandingImage from './landing/LandingImage';
 
 const PRODUCT_UNAVAILABLE_BACKEND_MESSAGE = '此商品已下架，请查看其它商品';
@@ -288,11 +288,11 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
     ? getProductClarityCopy(product?.product_id) : null;
   const clarityExposureRef = useRef(null);
   const clarityLanding = isClarityLanding();
-  // Black Friday offer (utils/blackFriday.js): null once it is over, and the page then shows the
+  // Christmas offer (utils/christmasOffer.js): null once it is over, and the page then shows the
   // plain price. Only the display changes; `product.price` stays what checkout uses.
   const [offerClock, setOfferClock] = useState(() => Date.now());
-  const blackFridayOffer = clarityLanding ? getBlackFridayOffer(product?.price, offerClock) : null;
-  const blackFridayEndsAt = blackFridayOffer?.endsAt ?? null;
+  const priceOffer = clarityLanding ? getChristmasOffer(product?.price, offerClock) : null;
+  const priceOfferEndsAt = priceOffer?.endsAt ?? null;
   const offerPanelRef = useRef(null);
   const [offerPanelPassed, setOfferPanelPassed] = useState(false);
   const isCheckoutOptimizationVariant = isInlineCheckoutVariant(checkoutQuantityExperiment);
@@ -356,16 +356,16 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
 
   // Drop the offer display at the moment it ends, for a page that stays open.
   useEffect(() => {
-    if (!blackFridayEndsAt) return undefined;
-    const delay = Math.min(Math.max(blackFridayEndsAt - Date.now(), 0) + 500, 2 ** 31 - 1);
+    if (!priceOfferEndsAt) return undefined;
+    const delay = Math.min(Math.max(priceOfferEndsAt - Date.now(), 0) + 500, 2 ** 31 - 1);
     const timer = window.setTimeout(() => setOfferClock(Date.now()), delay);
     return () => window.clearTimeout(timer);
-  }, [blackFridayEndsAt]);
+  }, [priceOfferEndsAt]);
 
   // Once the price panel has scrolled away above the screen, the purchase bar shows the time left.
   useEffect(() => {
     const panel = offerPanelRef.current;
-    if (!blackFridayEndsAt || !panel || typeof IntersectionObserver !== 'function') {
+    if (!priceOfferEndsAt || !panel || typeof IntersectionObserver !== 'function') {
       setOfferPanelPassed(false);
       return undefined;
     }
@@ -374,7 +374,7 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
     });
     observer.observe(panel);
     return () => observer.disconnect();
-  }, [blackFridayEndsAt, loading, error, product?.product_id]);
+  }, [priceOfferEndsAt, loading, error, product?.product_id]);
 
   useEffect(() => {
     if (!product || error) return undefined;
@@ -476,7 +476,7 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
         category_id: product.category_id,
         product_type: 'product',
         img_opt: landingImages.variant,
-        price_display: clarityLanding ? getBlackFridayOffer(product.price)?.id : undefined,
+        price_display: clarityLanding ? getChristmasOffer(product.price)?.id : undefined,
         ...landingVariantEventProperties(landingVariantCandidate)
       });
       const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -823,7 +823,7 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
   };
 
   return (
-    <div className={`product-detail${clarityLanding ? ' landing-clarity' : ''}${blackFridayOffer ? ' has-bf-offer' : ''}`}>
+    <div className={`product-detail${clarityLanding ? ' landing-clarity' : ''}${priceOffer ? ' has-noel-offer' : ''}`}>
       {/* 顶部标题栏 */}
       {clarityLanding ? <ClarityHeader onHome={() => navigate('/')} /> : <div className="product-header">
         <button
@@ -880,14 +880,14 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
               </SwiperSlide>
             ))}
           </Swiper>
-          <ClarityOfferTag offer={blackFridayOffer} />
+          <ClarityOfferTag offer={priceOffer} />
         </div>
 
         <div className="product-purchase-panel" ref={clarityExposureRef}>
           {/* 产品信息 */}
           {clarityLanding ? (
             <ClaritySummary name={product.name_fr} price={product.price} highlights={productHighlights}
-              offer={blackFridayOffer} offerRef={offerPanelRef}
+              offer={priceOffer} offerRef={offerPanelRef}
               specs={specRows.length > 0 ? <ClaritySpecs key={product.product_id} rows={specRows} onOpen={handleSpecsOpen} /> : null}>
               {variants?.length > 0 && (
                 <ProductVariants variants={variants} currentProductId={product.product_id}
@@ -939,7 +939,7 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
 
           {/* 底部操作按钮 */}
           {clarityLanding ? <ClarityPurchaseBar price={product.price} onOrder={handleBuyNowClick}
-            offer={blackFridayOffer} showOfferTimer={offerPanelPassed} /> : <div className="bottom-actions">
+            offer={priceOffer} showOfferTimer={offerPanelPassed} /> : <div className="bottom-actions">
             {isCheckoutOptimizationVariant && (
               <div className={`cta-trust-note ${isCodTrustLanding ? 'cod-trust' : ''}`}>
                 {isCodTrustLanding
