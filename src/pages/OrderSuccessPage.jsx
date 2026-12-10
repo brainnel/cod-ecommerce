@@ -206,7 +206,8 @@ const OrderSuccessPage = () => {
     () => location.state || previewState || cachedInitialSuccessState || {},
     [location.state, previewState, cachedInitialSuccessState]
   )
-  const { product, quantity, userInfo, selectedLocation, totalPrice, orderResponse } = orderSuccessState
+  // `addon`: the add-on line of a checkout offer (加购迭代), present when the created order has it.
+  const { product, quantity, userInfo, selectedLocation, totalPrice, orderResponse, addon } = orderSuccessState
   const dramaPreview = useMemo(
     () => (previewState ? getDevDramaPreview(location.search) : null),
     [previewState, location.search]
@@ -334,6 +335,15 @@ const OrderSuccessPage = () => {
                 {productImage && <img src={productImage} alt="" loading="lazy" decoding="async" />}
                 <div><strong>{product.name_fr}</strong><span>Quantité : {quantity}</span></div>
               </div>
+              {addon?.name_fr && (
+                <div className="os-product">
+                  {addon.image && (
+                    <img src={addon.image} alt="" loading="lazy" decoding="async"
+                      onError={(event) => { event.currentTarget.style.display = 'none' }} />
+                  )}
+                  <div><strong>{addon.name_fr}</strong><span>Quantité : 1</span></div>
+                </div>
+              )}
               <dl className="os-recipient">
                 <div><dt>Nom complet</dt><dd>{userInfo.fullName}</dd></div>
                 <div><dt>Téléphone</dt><dd>{displayPhone(userInfo.phone)}</dd></div>

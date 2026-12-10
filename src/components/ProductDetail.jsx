@@ -24,6 +24,7 @@ import {
 import { useAdTrackingContext } from '../hooks/useAdTrackingHooks.js';
 import QuantityModal from './QuantityModal';
 import QtyOfferModal from './QtyOfferModal';
+import AddonOfferModal from './AddonOfferModal';
 import ServiceInfo from './ServiceInfo';
 import ProductVariants from './ProductVariants';
 import logoImage from '../assets/logo.png';
@@ -36,7 +37,11 @@ import { preloadPaymentPage, schedulePaymentPagePreload } from '../utils/preload
 import { getProductImageLoadingPolicy } from '../utils/productImageLoadingPolicy';
 import { getLandingImageOptimization } from '../utils/landingImageOptimization';
 import { pickLandingVariant, landingVariantEventProperties } from '../utils/landingExperiment';
-import { getCheckoutPricing, pickQtyOfferArm, rememberQtyOfferArm } from '../utils/qtyOffer';
+import { pickQtyOfferArm, rememberQtyOfferArm } from '../utils/qtyOffer';
+import {
+  canOfferAddon, getCheckoutOfferArm, getHostPricing, pickCheckoutArm, qtyArmCheckout,
+  recallAddonDecision, rememberAddonDecision, rememberCheckoutArm
+} from '../utils/checkoutOffer';
 import { clampCheckoutQuantity } from '../utils/checkoutQuantity';
 import { isClarityLanding, getStoredLandingReviews, buildProductSpecRows } from '../utils/landingPresentation';
 import { getCheckoutOptimizationAssignment, getProductClarityCopy } from '../utils/checkoutOptimizationExperiment';
@@ -268,6 +273,8 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   // Quantity-discount popup (arm B): { sessionId } while open.
   const [qtyOfferPopup, setQtyOfferPopup] = useState(null);
+  // Checkout-offer add-on popup (`addon` arm): { sessionId } while open.
+  const [addonPopup, setAddonPopup] = useState(null);
   const [variants, setVariants] = useState([]);
   const [activeProductInfoTab, setActiveProductInfoTab] = useState('details');
   const navigate = useNavigate();
@@ -277,6 +284,7 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
   const specsOpenTrackedRef = useRef(null);
   const landingVariantReportRef = useRef(null);
   const qtyOfferReportRef = useRef(null);
+  const checkoutOfferReportRef = useRef(null);
   const checkoutQuantityExperiment = useMemo(() => getCheckoutQuantityExperiment(), []);
   const imageLoadingPolicy = useMemo(() => getProductImageLoadingPolicy(), []);
   // Only what this page displays changes; `product` keeps the stored URLs for checkout.
@@ -311,11 +319,24 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
     ? reportedLandingVariant.variant
     : landingVariantCandidate;
   const showsLandingVariantB = landingVariant?.key === 'B';
+  // Checkout-offer experiment (utils/checkoutOffer.js), fixed for this visit the same way as the
+  // quantity-discount one below. While a product has an active one, its qty offer is ignored.
+  const coCandidate = useMemo(
+    () => pickCheckoutArm(product?.checkout_offer, getCheckoutDeviceId()),
+    [product?.checkout_offer]
+  );
+  const reportedCheckoutOffer = checkoutOfferReportRef.current;
+  const coArmInfo = reportedCheckoutOffer && reportedCheckoutOffer.productKey === String(product?.product_id ?? '')
+    ? reportedCheckoutOffer.arm
+    : coCandidate;
+  // The arm itself ({ kind: 'none' | 'addon' | 'qty', ... }); a `qty` arm runs the quantity popup.
+  const coArm = getCheckoutOfferArm(product?.checkout_offer, coArmInfo);
+  const coQty = qtyArmCheckout(product, coArmInfo);
   // Quantity-discount experiment (utils/qtyOffer.js), fixed for this visit like the landing
   // variant: when the view was reported without an offer, this visit keeps today's checkout.
-  const qtyOfferCandidate = useMemo(() => pickQtyOfferArm({
+  const qtyOfferCandidate = useMemo(() => (coCandidate ? null : pickQtyOfferArm({
     offer: product?.qty_offer, deviceId: getCheckoutDeviceId()
-  }), [product?.qty_offer]);
+  })), [product?.qty_offer, coCandidate]);
   const reportedQtyOffer = qtyOfferReportRef.current;
   const qtyOfferArm = reportedQtyOffer && reportedQtyOffer.productKey === String(product?.product_id ?? '')
     ? reportedQtyOffer.arm
@@ -471,6 +492,9 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
       // The checkout events of this product carry the same qty-offer arm (qo_exp / qo_var).
       qtyOfferReportRef.current = { productKey: trackingKey, arm: qtyOfferCandidate };
       rememberQtyOfferArm(product.product_id, qtyOfferCandidate);
+      // Same for the checkout-offer arm (co_exp / co_var), control arm included.
+      checkoutOfferReportRef.current = { productKey: trackingKey, arm: coCandidate };
+      rememberCheckoutArm(product.product_id, coCandidate);
       const landingSessionId = trackProductLandingView(product, {
         ad_id: adId,
         category_id: product.category_id,
@@ -599,7 +623,7 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
     };
   }, [adId, adTrackingLoading, product, product?.product_id, product?.price, clarityLanding,
     checkoutOptimization.group, checkoutOptimization.productEligible, checkoutOptimization.productClarityEnabled,
-    landingImages.variant, qtyOfferCandidate]);
+    landingImages.variant, qtyOfferCandidate, coCandidate]);
 
   if (loading) {
     return (
@@ -682,10 +706,10 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
     }
 
     const quantityExperiment = checkoutQuantityExperiment;
-    const isInlineQuantityVariant = isInlineCheckoutVariant(quantityExperiment);
     const defaultQuantity = 1;
     rememberQtyOfferArm(product.product_id, qtyOfferArm);
-    const totalPrice = getCheckoutPricing(product, defaultQuantity, qtyOfferArm).total;
+    rememberCheckoutArm(product.product_id, coArmInfo);
+    const totalPrice = getHostPricing(product, defaultQuantity, coArmInfo, qtyOfferArm).total;
     let checkoutSessionId = null;
 
     try {
@@ -699,12 +723,40 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
       console.warn('checkout_start 埋点失败:', error);
     }
 
+    // Checkout-offer `qty` arm: the same popup with this arm's tiers.
+    if (coQty) {
+      setQtyOfferPopup({ sessionId: checkoutSessionId });
+      trackQtyOfferEvent('co_popup_view', checkoutSessionId, defaultQuantity, { co_kind: 'qty' });
+      return;
+    }
+
     // Quantity-discount arm B: the popup chooses the quantity before checkout.
     if (qtyOfferArm?.arm === 'B') {
       setQtyOfferPopup({ sessionId: checkoutSessionId });
       trackQtyOfferEvent('qty_offer_view', checkoutSessionId, defaultQuantity);
       return;
     }
+
+    // Checkout-offer `addon` arm: the add-on is offered once per visit, while it is in stock.
+    if (canOfferAddon(coArm, product.product_id) && !recallAddonDecision(product.product_id)) {
+      setAddonPopup({ sessionId: checkoutSessionId });
+      trackQtyOfferEvent('co_popup_view', checkoutSessionId, defaultQuantity, {
+        co_kind: 'addon',
+        co_design: coArm.addon.design
+      });
+      return;
+    }
+
+    continueToCheckout(checkoutSessionId);
+  };
+
+  // What Commander does once no popup stands before the checkout (any more). `replace`: the
+  // add-on popup's history entry is still on top, and the checkout takes its place.
+  const continueToCheckout = (checkoutSessionId, { replace = false } = {}) => {
+    const quantityExperiment = checkoutQuantityExperiment;
+    const isInlineQuantityVariant = isInlineCheckoutVariant(quantityExperiment);
+    const defaultQuantity = 1;
+    const totalPrice = getHostPricing(product, defaultQuantity, coArmInfo, qtyOfferArm).total;
 
     if (isInlineQuantityVariant) {
       if (checkoutSessionId) {
@@ -741,18 +793,29 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
       };
       saveCheckoutPaymentState(paymentState);
       navigate(`/payment?step=1${getLocalPreviewBrowserContextParam()}`, {
-        state: paymentState
+        state: paymentState,
+        replace
       });
       return;
     }
 
+    if (replace) window.history.back();
     setIsModalOpen(true);
+  };
+
+  // The customer answered the add-on popup; either way the order goes on.
+  const handleAddonAnswer = (accepted, method, detail) => {
+    const checkoutSessionId = addonPopup?.sessionId || null;
+    setAddonPopup(null);
+    rememberAddonDecision(product.product_id, accepted ? 'accepted' : 'declined');
+    trackQtyOfferEvent(accepted ? 'co_addon_accept' : 'co_addon_decline', checkoutSessionId, 1, accepted ? {} : { method });
+    continueToCheckout(checkoutSessionId, { replace: Boolean(detail?.replaceHistory) });
   };
 
   const trackQtyOfferEvent = (eventName, sessionId, quantity, extra = {}) => {
     if (!sessionId) return;
     try {
-      const pricing = getCheckoutPricing(product, quantity, qtyOfferArm);
+      const pricing = getHostPricing(product, quantity, coArmInfo, qtyOfferArm);
       trackCheckoutEvent(eventName, {
         ...buildCheckoutProductProperties(product, {
           ad_id: adId,
@@ -776,10 +839,10 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
 
   const handleQtyOfferConfirm = (chosenQuantity) => {
     const quantity = clampCheckoutQuantity(chosenQuantity, product);
-    const pricing = getCheckoutPricing(product, quantity, qtyOfferArm);
+    const pricing = getHostPricing(product, quantity, coArmInfo, qtyOfferArm);
     const checkoutSessionId = qtyOfferPopup?.sessionId || null;
     trackQtyOfferEvent('quantity_confirmed', checkoutSessionId, quantity, {
-      quantity_confirm_method: 'qty_offer_popup'
+      quantity_confirm_method: coQty ? 'co_qty_popup' : 'qty_offer_popup'
     });
 
     try {
@@ -1056,13 +1119,30 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
       {clarityLanding && <ClarityAftercare />}
 
       {/* 件数优化弹窗（B 组） */}
-      {qtyOfferPopup && qtyOfferArm?.arm === 'B' && (
+      {/* A checkout-offer `qty` arm uses the same popup with its own tiers. */}
+      {qtyOfferPopup && (coQty || qtyOfferArm?.arm === 'B') && (
         <QtyOfferModal
-          product={product}
-          offerArm={qtyOfferArm}
+          product={coQty ? coQty.product : product}
+          offerArm={coQty ? coQty.offerArm : qtyOfferArm}
           onSelect={handleQtyOfferSelect}
           onConfirm={handleQtyOfferConfirm}
           onClose={() => setQtyOfferPopup(null)}
+        />
+      )}
+
+      {/* Checkout-offer add-on popup (`addon` arm) */}
+      {addonPopup && coArm?.kind === 'addon' && (
+        <AddonOfferModal
+          design={coArm.addon.design}
+          host={{
+            name: product.name_fr,
+            price: product.price,
+            image: Array.isArray(product.image_url) ? product.image_url[0] : product.image_url,
+            quantity: 1
+          }}
+          addon={coArm.addon}
+          onAccept={(detail) => handleAddonAnswer(true, null, detail)}
+          onDecline={(method, detail) => handleAddonAnswer(false, method, detail)}
         />
       )}
 

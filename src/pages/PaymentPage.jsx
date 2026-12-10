@@ -46,7 +46,11 @@ import {
 } from '../utils/checkoutAddress'
 import { validateCheckoutDeliveryArea } from '../utils/checkoutDeliveryArea'
 import { clampCheckoutQuantity, getCheckoutQuantityLimit } from '../utils/checkoutQuantity'
-import { getCheckoutPricing, resolveQtyOfferArm } from '../utils/qtyOffer'
+import { resolveQtyOfferArm } from '../utils/qtyOffer'
+import {
+  checkoutOfferOrderParts, getCheckoutOfferArm, getHostPricing, readCheckoutOfferOrder,
+  rememberAddonDecision, resolveCheckoutArm
+} from '../utils/checkoutOffer'
 import {
   buildCheckoutDistrictCacheEntry,
   getCachedManualMarkerForDistrict,
@@ -269,11 +273,22 @@ const PaymentPage = () => {
   const [rawQuantity, setQuantity] = useState(() => clampCheckoutQuantity(routeQuantity || 1, product))
   // Normalize synchronously so restored routes, totals and order payloads agree.
   const quantity = clampCheckoutQuantity(rawQuantity, product)
+  // Checkout-offer experiment (utils/checkoutOffer.js): the visit's arm, worked out again from the
+  // offer that travels in the product, the device id and what the product page kept (this page
+  // can be reloaded). While the visit has one, the quantity-discount experiment is ignored.
+  const coArmInfo = useMemo(() => (isBundleFlow ? null : resolveCheckoutArm({
+    productId: product?.product_id, offer: product?.checkout_offer, deviceId: getCheckoutDeviceId()
+  })), [isBundleFlow, product])
+  const coArm = getCheckoutOfferArm(product?.checkout_offer, coArmInfo)
+  // The add-on is a line of this checkout only while the customer's answer is "accepted".
+  const [addonDecision, setAddonDecision] = useState(() => coArmInfo?.addon || null)
+  const [addonImageFailed, setAddonImageFailed] = useState(false)
+  const addon = coArm?.kind === 'addon' && addonDecision === 'accepted' ? coArm.addon : null
   // Quantity-discount experiment (utils/qtyOffer.js): arm B prices this checkout and the order
   // with the offer that travels in the product. Without it, the numbers are today's.
-  const qtyOfferArm = useMemo(() => (isBundleFlow ? null : resolveQtyOfferArm({
+  const qtyOfferArm = useMemo(() => (isBundleFlow || coArmInfo ? null : resolveQtyOfferArm({
     productId: product?.product_id, offer: product?.qty_offer, deviceId: getCheckoutDeviceId()
-  })), [isBundleFlow, product])
+  })), [isBundleFlow, product, coArmInfo])
 
   // 步顢1：大区选择
   const [districts, setDistricts] = useState([])
@@ -491,7 +506,7 @@ const PaymentPage = () => {
 
     if (!product) return null
 
-    const totalPrice = getCheckoutPricing(product, quantity || 1, qtyOfferArm).total
+    const totalPrice = getHostPricing(product, quantity || 1, coArmInfo, qtyOfferArm).total
     checkoutSessionIdRef.current = startCheckoutSession(product, {
       quantity: quantity || 1,
       total_price: totalPrice,
@@ -536,7 +551,7 @@ const PaymentPage = () => {
   }
 
   const getCheckoutAnalyticsProps = (extra = {}) => {
-    const totalPrice = product ? getCheckoutPricing(product, quantity || 1, qtyOfferArm).total : 0
+    const totalPrice = product ? getHostPricing(product, quantity || 1, coArmInfo, qtyOfferArm).total : 0
     return {
       ...buildCheckoutProductProperties(product, {
         quantity: quantity || 1,
@@ -684,7 +699,7 @@ const PaymentPage = () => {
     if (normalizedQuantity === quantity) return
 
     const previousQuantity = quantity
-    const nextPricing = getCheckoutPricing(product, normalizedQuantity, qtyOfferArm)
+    const nextPricing = getHostPricing(product, normalizedQuantity, coArmInfo, qtyOfferArm)
     const totalPrice = nextPricing.total
     setQuantity(normalizedQuantity)
     updateCheckoutContext(product, {
@@ -701,6 +716,14 @@ const PaymentPage = () => {
       quantity_change_method: 'district_stepper',
       ...checkoutQuantityExperiment
     })
+  }
+
+  // "Retirer" on the add-on line: the order goes on without it, for the rest of the visit.
+  const handleRemoveAddon = () => {
+    if (!addon) return
+    setAddonDecision('removed')
+    rememberAddonDecision(product.product_id, 'removed')
+    trackPaymentEvent('co_addon_remove', {})
   }
 
   const getPaymentNavigationState = (overrides = {}) => {
@@ -855,7 +878,7 @@ const PaymentPage = () => {
     const info = getClientInfo()
     setClientInfo(info)
 
-    const totalPrice = getCheckoutPricing(product, quantity, qtyOfferArm).total
+    const totalPrice = getHostPricing(product, quantity, coArmInfo, qtyOfferArm).total
     if (routeCheckoutSessionId) {
       checkoutSessionIdRef.current = routeCheckoutSessionId
       resumeCheckoutSession(routeCheckoutSessionId, product, {
@@ -876,7 +899,7 @@ const PaymentPage = () => {
         ...checkoutQuantityExperiment
       })
     }
-  }, [product, quantity, navigate, routeCheckoutSessionId, adId, checkoutQuantityExperiment, qtyOfferArm])
+  }, [product, quantity, navigate, routeCheckoutSessionId, adId, checkoutQuantityExperiment, qtyOfferArm, coArmInfo])
 
   useEffect(() => {
     if (!product) return
@@ -992,7 +1015,7 @@ const PaymentPage = () => {
 
     updateCheckoutContext(product, {
       quantity,
-      total_price: getCheckoutPricing(product, quantity, qtyOfferArm).total,
+      total_price: getHostPricing(product, quantity, coArmInfo, qtyOfferArm).total,
       ad_id: adId,
       ...checkoutQuantityExperiment,
       ...districtProps
@@ -1018,7 +1041,8 @@ const PaymentPage = () => {
     districts,
     adId,
     checkoutQuantityExperiment,
-    qtyOfferArm
+    qtyOfferArm,
+    coArmInfo
   ])
 
   // 选择大区
@@ -1031,7 +1055,7 @@ const PaymentPage = () => {
     setSelectedDistrict(district)
     updateCheckoutContext(product, {
       quantity,
-      total_price: getCheckoutPricing(product, quantity, qtyOfferArm).total,
+      total_price: getHostPricing(product, quantity, coArmInfo, qtyOfferArm).total,
       ad_id: adId,
       ...checkoutQuantityExperiment,
       ...getDistrictAnalyticsProps(district)
@@ -1973,6 +1997,8 @@ const PaymentPage = () => {
     let shouldReleaseSubmitLock = true
     try {
       let response
+      let orderOffer = null
+      let sentTotal = null
       const deliveryMarker = getDeliveryMarkerForOrder()
       if (!deliveryMarker) {
         throw new Error('Delivery location is missing')
@@ -2006,7 +2032,11 @@ const PaymentPage = () => {
         }
         response = await bundleAPI.createBundleOrder(bundle.id, bundleOrderData)
       } else {
-        const orderPricing = getCheckoutPricing(product, quantity, qtyOfferArm)
+        const orderPricing = getHostPricing(product, quantity, coArmInfo, qtyOfferArm)
+        // Checkout offer: test id and arm for an `addon` or `qty` arm, and the accepted add-on
+        // as a second line. The server prices both lines again from the arm.
+        orderOffer = checkoutOfferOrderParts(product.checkout_offer, coArmInfo, addonDecision)
+        sentTotal = orderPricing.total + (orderOffer.addonItem ? orderOffer.addonItem.total_price : 0)
         const orderData = {
           items: [{
             product_id: product.product_id.toString(),
@@ -2014,7 +2044,7 @@ const PaymentPage = () => {
             quantity: quantity,
             unit_price: orderPricing.unitPrice,
             total_price: orderPricing.total
-          }],
+          }, ...(orderOffer.addonItem ? [orderOffer.addonItem] : [])],
           district_id: selectedDistrict.id,
           full_name: userInfo.fullName,
           phone: `225${normalizedPhone}`,
@@ -2023,11 +2053,12 @@ const PaymentPage = () => {
           latitude: deliveryMarker.lat,
           longitude: deliveryMarker.lng,
           payment_method: "cod",
-          total_amount: orderPricing.total,
-          actual_amount: orderPricing.total,
+          total_amount: sentTotal,
+          actual_amount: sentTotal,
           discount_amount: 0,
           // Arm B only (any quantity): the server prices the item with the offer again.
-          ...(orderPricing.offerId ? { qty_offer_id: orderPricing.offerId } : {}),
+          // Never together with a checkout offer, whose `qty` arm carries the test id instead.
+          ...(coArmInfo ? orderOffer.fields : orderPricing.offerId ? { qty_offer_id: orderPricing.offerId } : {}),
           currency: "FCFA",
           is_web: 1,
           ad_id: adId,
@@ -2046,7 +2077,9 @@ const PaymentPage = () => {
           order_no: response.data.order_no || response.data.order_id || null,
           order_status: response.status,
           whatsapp_same_as_phone: whatsappSameAsPhone,
-          delivery_area_warning_resolved: deliveryAreaHadWarningRef.current
+          delivery_area_warning_resolved: deliveryAreaHadWarningRef.current,
+          // Checkout offer: whether the order was sent with the add-on line (every arm reports it).
+          ...(coArmInfo ? { co_addon: orderOffer?.addonItem ? 1 : 0 } : {})
         })
         if (deliveryAreaHadWarningRef.current) {
           trackPaymentEvent('delivery_area_corrected_order_success', {
@@ -2074,12 +2107,18 @@ const PaymentPage = () => {
 
       // 跳转到订单成功页面
       clearCheckoutPaymentState()
+      // An order sent with a checkout offer shows what the server made of it: its amount, and the
+      // add-on line only if the created order has it (it is dropped when the stock ran out).
+      const createdOffer = orderOffer?.fields.checkout_offer_id
+        ? readCheckoutOfferOrder(response.data, { addonItem: orderOffer.addonItem, sentTotal })
+        : null
       const orderSuccessState = {
         product,
         quantity,
         userInfo: effectiveUserInfo,
         selectedLocation: selectedDistrict,
-        totalPrice: getCheckoutPricing(product, quantity, qtyOfferArm).total,
+        totalPrice: createdOffer ? createdOffer.total : getHostPricing(product, quantity, coArmInfo, qtyOfferArm).total,
+        ...(createdOffer?.addonKept && addon ? { addon: { name_fr: addon.name_fr, image: addon.image } } : {}),
         orderResponse: response.data,
         checkoutQuantityExperiment
       }
@@ -2127,10 +2166,34 @@ const PaymentPage = () => {
 
   if (!product || !quantity) return null
 
-  const pricing = getCheckoutPricing(product, quantity, qtyOfferArm)
+  const pricing = getHostPricing(product, quantity, coArmInfo, qtyOfferArm)
   const totalPrice = pricing.total
-  // Arm B shows its amounts grouped (25 500); everything else keeps today's display.
-  const displayAmount = (value) => (pricing.offerId ? formatQtyOfferAmount(value) : value)
+  // Checkout offer: the accepted add-on is one more piece at its own price, whatever the quantity.
+  const addonPrice = addon ? addon.price : 0
+  // Arm B (and a checkout with an add-on line) shows its amounts grouped (25 500); everything
+  // else keeps today's display.
+  const displayAmount = (value) => (pricing.offerId || addon ? formatQtyOfferAmount(value) : value)
+  const addonLineContent = addon ? (
+    <>
+      {addon.image && !addonImageFailed && (
+        <img
+          src={addon.image}
+          alt=""
+          className="checkout-addon-image"
+          loading="lazy"
+          decoding="async"
+          onError={() => setAddonImageFailed(true)}
+        />
+      )}
+      <div className="checkout-addon-info">
+        <div className="checkout-addon-name">{addon.name_fr}</div>
+        <div className="checkout-addon-offer">
+          <span>Offre +{formatQtyOfferAmount(addon.price)} FCFA</span>
+          <button type="button" className="checkout-addon-remove" onClick={handleRemoveAddon}>Retirer</button>
+        </div>
+      </div>
+    </>
+  ) : null
   const fullNameReady = userInfo.fullName.trim().length > 0 && !errors.fullName
   const phoneReady = isValidCheckoutPhone(userInfo.phone) && !errors.phone
   const addressValidationState = validateCheckoutAddress(userInfo.addressDescription, {
@@ -2188,7 +2251,7 @@ const PaymentPage = () => {
               <h2 className="section-title">Sélectionnez votre district</h2>
             )}
             {isInlineQuantityVariant && (
-              <div className="inline-quantity-card">
+              <div className={`inline-quantity-card${addon ? ' has-addon' : ''}`}>
                 <img
                   src={product.image_url?.[0]}
                   alt={product.name_fr}
@@ -2235,14 +2298,15 @@ const PaymentPage = () => {
                     </button>
                   </div>
                 </div>
+                {addon && <div className="checkout-addon inline-quantity-addon">{addonLineContent}</div>}
                 <div className="inline-quantity-total">
                   <span>Total</span>
                   {pricing.saved > 0 ? (
                     <span className="inline-quantity-total-amount">
-                      <s>{displayAmount(pricing.fullTotal)} FCFA</s>
-                      <strong>{displayAmount(totalPrice)} FCFA</strong>
+                      <s>{displayAmount(pricing.fullTotal + addonPrice)} FCFA</s>
+                      <strong>{displayAmount(totalPrice + addonPrice)} FCFA</strong>
                     </span>
-                  ) : <strong>{displayAmount(totalPrice)} FCFA</strong>}
+                  ) : <strong>{displayAmount(totalPrice + addonPrice)} FCFA</strong>}
                 </div>
                 {pricing.saved > 0 && (
                   <div className="inline-quantity-discount">
@@ -2612,11 +2676,12 @@ const PaymentPage = () => {
                   </div>
                   <div className="order-item-total">{displayAmount(totalPrice)} FCFA</div>
                 </div>
+                {addon && <div className="checkout-addon order-summary-addon">{addonLineContent}</div>}
                 
                 <div className="order-totals">
                   <div className="total-row">
                     <span>Sous-total</span>
-                    <span>{displayAmount(pricing.fullTotal)} FCFA</span>
+                    <span>{displayAmount(pricing.fullTotal + addonPrice)} FCFA</span>
                   </div>
                   {pricing.saved > 0 && (
                     <div className="total-row qty-offer-discount">
@@ -2630,7 +2695,7 @@ const PaymentPage = () => {
                   </div>
                   <div className="total-row final-total">
                     <span>Total</span>
-                    <span>{displayAmount(totalPrice)} FCFA</span>
+                    <span>{displayAmount(totalPrice + addonPrice)} FCFA</span>
                   </div>
                 </div>
 

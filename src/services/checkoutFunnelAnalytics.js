@@ -1,6 +1,7 @@
 import { buildApiUrl } from '../config/api.config.js'
 import { getCheckoutOptimizationAssignment } from '../utils/checkoutOptimizationExperiment.js'
-import { getCheckoutPricing, qtyOfferEventProperties, recallQtyOfferArm } from '../utils/qtyOffer.js'
+import { qtyOfferEventProperties, recallQtyOfferArm } from '../utils/qtyOffer.js'
+import { checkoutOfferEventProperties, getHostPricing, recallCheckoutArm } from '../utils/checkoutOffer.js'
 
 const ANALYTICS_ENDPOINT = '/api/vite/analytics/events'
 const DEVICE_ID_STORAGE_KEY = 'cod_checkout_device_id'
@@ -362,8 +363,11 @@ export const buildCheckoutProductProperties = (product, extra = {}) => {
   const quantity = extra.quantity || 1
   // Quantity-discount experiment (utils/qtyOffer.js): the arm the product page kept for this
   // product. Arm B reports the offer's unit price; everything else keeps product.price.
-  const qtyOfferArm = recallQtyOfferArm(product?.product_id ?? extra.product_id) || null
-  const qtyOfferPricing = product ? getCheckoutPricing(product, quantity, qtyOfferArm) : null
+  // Checkout-offer experiment (utils/checkoutOffer.js): while the visit has an arm of it, the qty
+  // offer is ignored, and a `qty` arm reports its own unit price the same way.
+  const checkoutOfferArm = recallCheckoutArm(product?.product_id ?? extra.product_id) || null
+  const qtyOfferArm = checkoutOfferArm ? null : recallQtyOfferArm(product?.product_id ?? extra.product_id) || null
+  const qtyOfferPricing = product ? getHostPricing(product, quantity, checkoutOfferArm, qtyOfferArm) : null
   const unitPrice = qtyOfferPricing?.offerId
     ? qtyOfferPricing.unitPrice
     : Number(product?.price || extra.unit_price || 0)
@@ -392,6 +396,7 @@ export const buildCheckoutProductProperties = (product, extra = {}) => {
       deviceId: getCheckoutDeviceId(), productId: product?.product_id || extra.product_id
     }).analyticsProps,
     ...qtyOfferEventProperties(qtyOfferArm),
+    ...checkoutOfferEventProperties(checkoutOfferArm),
     product_id: product?.product_id ? String(product.product_id) : extra.product_id || null,
     product_name: product?.name_fr || extra.product_name || null,
     internal_no: product?.internal_no || extra.internal_no || null,
@@ -494,14 +499,17 @@ export const trackCheckoutEvent = (eventName, properties = {}, options = {}) => 
   const context = getCheckoutContext()
   const trackedAt = new Date().toISOString()
   const productId = properties.product_id || context.product_id
-  // qo_exp / qo_var always come from the arm kept for this product id, never from an old context.
-  const { qo_exp: _qoExp, qo_var: _qoVar, ...eventInput } = { ...context, ...properties }
+  // qo_exp / qo_var and co_exp / co_var always come from the arm kept for this product id, never
+  // from an old context. A visit with a checkout-offer arm carries co_* only.
+  const { qo_exp: _qoExp, qo_var: _qoVar, co_exp: _coExp, co_var: _coVar, ...eventInput } = { ...context, ...properties }
+  const checkoutOfferArm = recallCheckoutArm(productId) || null
   const eventProperties = {
     ...eventInput,
     ...getCheckoutOptimizationAssignment({
       deviceId: getCheckoutDeviceId(), productId
     }).analyticsProps,
-    ...qtyOfferEventProperties(recallQtyOfferArm(productId)),
+    ...qtyOfferEventProperties(checkoutOfferArm ? null : recallQtyOfferArm(productId)),
+    ...checkoutOfferEventProperties(checkoutOfferArm),
     checkout_flow: CHECKOUT_FLOW,
     event_id: createId('event'),
     ...getPageProperties()
