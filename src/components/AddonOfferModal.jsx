@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import ProductVideoPlayer, { PlayIcon } from './ProductVideoPlayer'
+import { normalizeProductVideo, videoAspectRatio } from '../utils/productVideo.js'
 import './AddonOfferModal.css'
 
 // Add-on offer popup (加购迭代, `addon` arm): the 10 designs of output/addon-offer/index.html, one
 // per `.ao-dN` class on the overlay. Mounted when opened. It never blocks an order: every way out
 // goes on to the checkout, with the add-on (onAccept) or without it (onDecline(method), method
 // 'button' for the popup's own "no" and 'close' for X, overlay, Escape and the browser's Back).
+//
+// When the add-on has a video (contract section 10) its picture carries a play badge and opens a
+// small player over the popup. The player is not an answer: closing it (its button, a tap
+// outside, Escape, Back) leaves the popup as it was, and the countdown of design 5 goes on.
 const DESIGN_COUNT = 10
 const COUNTDOWN_SECONDS = 120
 const TRUST = ['Livré dans le même colis', 'Vous payez à la livraison']
 // The popup's own history entry, so that Back closes the popup instead of leaving the page.
 const HISTORY_FLAG = 'coAddonPopup'
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+// The video player's entry on top of it, so that Back closes the player first.
+const PLAYER_HISTORY_FLAG = 'coAddonVideo'
+// How long the popup waits for that entry to be left after the player was closed. Normally a few
+// milliseconds; past this the popup answers again, so a browser that never reports it cannot
+// keep the customer from ordering.
+const PLAYER_BACK_WAIT_MS = 1000
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])'
+// Designs whose add-on picture is too small for the "Voir la vidéo" caption (in 2, 3 and 9 it
+// also sits inside a control): they show the text button next to it.
+const TEXT_BUTTON_DESIGNS = [2, 3, 7, 9]
 
 const formatFcfa = (value) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(value)
 const amount = (value) => {
@@ -33,6 +48,24 @@ const CloseIcon = () => (
 const Pic = ({ src, className = 'ao-pic', onError, style }) => (
   src ? <img className={className || undefined} src={src} alt="" decoding="async" onError={onError} style={style} /> : null
 )
+// The add-on's picture. With a video it carries a play badge and opens the player: as a button
+// of its own, or, inside the control of designs 2, 3 and 9 (where a button cannot be), as a tap
+// target that keeps the tap from the control; those designs have the text button as well.
+const AddonPic = ({ src, className = 'ao-pic', onError, style, onVideo, label, inControl = false, caption = false }) => {
+  if (!src) return null
+  if (!onVideo) return <Pic src={src} className={className} onError={onError} style={style} />
+  const content = (
+    <>
+      <Pic src={src} className={className} onError={onError} />
+      <span className="ao-play" aria-hidden="true"><PlayIcon size={15} /></span>
+      {caption && <span className="ao-vid-hint" aria-hidden="true">Voir la vidéo</span>}
+    </>
+  )
+  const wrapperClass = `ao-vid${caption ? ' has-hint' : ''}`
+  return inControl
+    ? <span className={wrapperClass} style={style} onClick={onVideo}>{content}</span>
+    : <button type="button" className={wrapperClass} style={style} aria-label={label} onClick={onVideo}>{content}</button>
+}
 const Trust = ({ items }) => (
   <ul className="ao-trust">{items.map((text) => <li key={text}><CheckIcon />{text}</li>)}</ul>
 )
@@ -43,17 +76,24 @@ const YesNo = ({ yes, yesAmount, no = 'Non merci, continuer', onYes, onNo }) => 
   </div>
 )
 
-const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
+const AddonOfferModal = ({ design, host, addon, onAccept, onDecline, onVideoEvent }) => {
   // Designs 2, 3 and 9 choose with a control that starts on "not added".
   const [on, setOn] = useState(false)
   const [left, setLeft] = useState(COUNTDOWN_SECONDS)
   const [failed, setFailed] = useState({ host: false, addon: false })
+  const [playerOpen, setPlayerOpen] = useState(false)
   const sheetRef = useRef(null)
   const optionRefs = useRef({})
   const doneRef = useRef(false)
   const historyEntryRef = useRef(false)
-  const callbacksRef = useRef({ onAccept, onDecline })
-  useEffect(() => { callbacksRef.current = { onAccept, onDecline } }, [onAccept, onDecline])
+  const playerRef = useRef(null)
+  const playerOpenRef = useRef(false)
+  const playerEntryRef = useRef(false)
+  const playerClosedAtRef = useRef(0)
+  const playerOpenerRef = useRef(null)
+  const callbacksRef = useRef({ onAccept, onDecline, onVideoEvent })
+  useEffect(() => { callbacksRef.current = { onAccept, onDecline, onVideoEvent } }, [onAccept, onDecline, onVideoEvent])
+  const video = useMemo(() => normalizeProductVideo(addon?.video), [addon?.video])
 
   const hostImage = host?.image && !failed.host ? host.image : null
   const addonImage = addon?.image && !failed.addon ? addon.image : null
@@ -77,10 +117,16 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
   const name = addon?.name_fr || ''
   const plus = `+${formatFcfa(price)} F`
 
+  // True for the instant between the player's close and its history entry being left.
+  const playerEntryPending = useCallback(() => (
+    playerEntryRef.current && Date.now() - playerClosedAtRef.current < PLAYER_BACK_WAIT_MS
+  ), [])
+
   // One answer per popup. The detail tells the page whether the popup's history entry is still
   // on top (every way out but Back): the page then replaces it instead of adding one.
+  // No answer can come while the video player is open or its history entry is being left.
   const finish = useCallback((accepted, method) => {
-    if (doneRef.current) return
+    if (doneRef.current || playerOpenRef.current || playerEntryPending()) return
     doneRef.current = true
     let replaceHistory = false
     try {
@@ -90,13 +136,50 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
     }
     if (accepted) callbacksRef.current.onAccept?.({ replaceHistory })
     else callbacksRef.current.onDecline?.(method, { replaceHistory })
-  }, [])
+  }, [playerEntryPending])
 
   const accept = () => { if (!over) finish(true) }
   const decline = () => finish(false, 'button')
   const close = () => finish(false, 'close')
   const go = () => (on ? accept() : decline())
   const toggle = () => setOn((current) => !current)
+
+  // The add-on's video: the tap on the picture (or on the text button) opens the player, which
+  // takes a history entry of its own. The tap never reaches a control the picture sits in.
+  const openPlayer = (event) => {
+    event?.stopPropagation?.()
+    if (!video || doneRef.current || playerOpenRef.current || playerEntryPending()) return
+    playerOpenerRef.current = event?.currentTarget || null
+    playerOpenRef.current = true
+    setPlayerOpen(true)
+    // An entry that is still there (it was never left) serves again.
+    if (playerEntryRef.current) return
+    try {
+      window.history.pushState({ ...window.history.state, [PLAYER_HISTORY_FLAG]: true }, '')
+      playerEntryRef.current = true
+    } catch {
+      playerEntryRef.current = false
+    }
+  }
+  // Its own button, a tap outside and Escape. The player's history entry goes with it; the
+  // popstate that follows belongs to the player, not to the popup.
+  const closePlayer = useCallback(() => {
+    if (!playerOpenRef.current) return
+    playerOpenRef.current = false
+    setPlayerOpen(false)
+    if (!playerEntryRef.current) return
+    // Only ever leave the player's own entry.
+    if (window.history.state?.[PLAYER_HISTORY_FLAG] !== true) {
+      playerEntryRef.current = false
+      return
+    }
+    playerClosedAtRef.current = Date.now()
+    try {
+      window.history.back()
+    } catch {
+      playerEntryRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     const previousFocus = document.activeElement
@@ -105,20 +188,22 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
     sheetRef.current?.focus({ preventScroll: true })
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        finish(false, 'close')
+        if (playerOpenRef.current) closePlayer()
+        else finish(false, 'close')
         return
       }
       if (event.key !== 'Tab') return
-      // Keep Tab inside the dialog.
-      const items = Array.from(sheetRef.current?.querySelectorAll(FOCUSABLE) || [])
+      // Keep Tab inside the dialog, or inside the video player while it is open.
+      const scope = playerOpenRef.current ? playerRef.current : sheetRef.current
+      const items = Array.from(scope?.querySelectorAll(FOCUSABLE) || [])
       if (!items.length) return
       const first = items[0]
       const last = items[items.length - 1]
       const active = document.activeElement
-      if (event.shiftKey && (active === first || !sheetRef.current.contains(active) || active === sheetRef.current)) {
+      if (event.shiftKey && (active === first || !scope.contains(active) || active === scope)) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && (active === last || !sheetRef.current.contains(active))) {
+      } else if (!event.shiftKey && (active === last || !scope.contains(active))) {
         event.preventDefault()
         first.focus()
       }
@@ -129,7 +214,19 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
       document.body.style.overflow = previousOverflow
       if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus({ preventScroll: true })
     }
-  }, [finish])
+  }, [finish, closePlayer])
+
+  // The player takes the focus while it is open and gives it back to the popup afterwards.
+  useEffect(() => {
+    if (playerOpen) {
+      playerRef.current?.querySelector('.ao-player-close')?.focus({ preventScroll: true })
+    } else if (playerOpenerRef.current) {
+      const opener = playerOpenerRef.current
+      playerOpenerRef.current = null
+      if (typeof opener.focus === 'function') opener.focus({ preventScroll: true })
+      if (!sheetRef.current?.contains(document.activeElement)) sheetRef.current?.focus({ preventScroll: true })
+    }
+  }, [playerOpen])
 
   // Browser Back = close: the popup takes one history entry (same URL) and answers when it is left.
   useEffect(() => {
@@ -142,6 +239,13 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
       historyEntryRef.current = false
     }
     const handlePopState = () => {
+      if (playerEntryRef.current) {
+        // The player's entry was left (Back, or the player's own close): the popup stays.
+        playerEntryRef.current = false
+        playerOpenRef.current = false
+        setPlayerOpen(false)
+        return
+      }
       historyEntryRef.current = false
       finish(false, 'close')
     }
@@ -173,13 +277,22 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
   }
 
   const was = (unit = 'FCFA') => (save > 0 ? <s className="ao-was">{formatFcfa(list)} {unit}</s> : null)
+  // With a video: what the add-on picture needs to open it, and the text button for the designs
+  // whose picture is small or missing.
+  const picVideo = video ? { onVideo: openPlayer, label: `Voir la vidéo : ${name}` } : {}
+  const videoButton = video && (!addonImage || TEXT_BUTTON_DESIGNS.includes(shown)) ? (
+    <div className="ao-vid-row">
+      <button type="button" className="ao-vid-link" onClick={openPlayer}><PlayIcon size={12} />Voir la vidéo</button>
+    </div>
+  ) : null
   const card = (
     <div className="ao-card">
-      <Pic src={addonImage} onError={failAddon} />
+      <AddonPic src={addonImage} onError={failAddon} caption {...picVideo} />
       <div className="ao-card-body">
         <div className="ao-name">{name}</div>
         <div className="ao-prices"><span className="ao-now">+{formatFcfa(price)} <small>FCFA</small></span>{was()}</div>
         {save > 0 && <span className="ao-save">Vous économisez {formatFcfa(save)} F</span>}
+        {videoButton}
       </div>
     </div>
   )
@@ -231,7 +344,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
             <span className="ao-opt-tag">Avec le 2ᵉ article</span>
             <span className="ao-opt-pics">
               <Pic src={hostImage} className="" onError={failHost} style={lonePicture} />
-              <Pic src={addonImage} className="" onError={failAddon} style={lonePicture} />
+              <AddonPic src={addonImage} className="" onError={failAddon} style={lonePicture} inControl {...picVideo} />
             </span>
             <span className="ao-opt-count">2 articles</span>
             <span className="ao-opt-total">{formatFcfa(both)}<small>FCFA</small></span>
@@ -242,6 +355,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
           </button>
         </div>
         <p className="ao-pair-note">2ᵉ article : {name}</p>
+        {videoButton}
         <div className="ao-actions">
           <button type="button" className="ao-btn" onClick={go}>Continuer <span className="ao-amt">{formatFcfa(on ? both : hostTotal)} F</span></button>
         </div>
@@ -257,13 +371,14 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
         </div>
         <button type="button" className={`ao-bump${on ? ' is-selected' : ''}`} role="checkbox" aria-checked={on} onClick={toggle}>
           <span className="ao-box"><CheckIcon /></span>
-          <Pic src={addonImage} onError={failAddon} />
+          <AddonPic src={addonImage} onError={failAddon} inControl {...picVideo} />
           <span className="ao-bump-body">
             <span className="ao-bump-lead">{on ? 'Ajouté à votre colis' : 'Ajouter à mon colis'}</span>
             <span className="ao-name">{name}</span>
             <span className="ao-bump-prices"><span className="ao-now">+{formatFcfa(price)} <small>F</small></span>{was('F')}</span>
           </span>
         </button>
+        {videoButton}
         <div className="ao-total">
           <span>Total à payer à la livraison</span>
           <strong aria-live="polite">{formatFcfa(on ? both : hostTotal)} FCFA</strong>
@@ -276,7 +391,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
         <div className="ao-big">
           {addonImage && (
             <div className="ao-stick">
-              <Pic src={addonImage} onError={failAddon} />
+              <AddonPic src={addonImage} onError={failAddon} caption {...picVideo} />
               {pct > 0 && <span className="ao-pct">−{pct}%</span>}
             </div>
           )}
@@ -286,6 +401,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
           </div>
         </div>
         <p className="ao-big-for">pour ajouter <b>{name}</b> à votre colis</p>
+        {videoButton}
         <p className="ao-econ">
           {save > 0
             ? `${formatFcfa(save)} FCFA d'économie, seulement avec votre commande d'aujourd'hui`
@@ -322,7 +438,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
           </div>
           <span className="ao-plus" aria-hidden="true">+</span>
           <div className="ao-duo-item is-addon">
-            <Pic src={addonImage} onError={failAddon} />
+            <AddonPic src={addonImage} onError={failAddon} caption {...picVideo} />
             <span className="ao-name">{name}</span>
             <span className="ao-duo-price">{formatFcfa(price)} F{save > 0 && <s>{formatFcfa(list)}</s>}</span>
           </div>
@@ -343,7 +459,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
         <p className="ao-sub">À utiliser maintenant</p>
         <div className="ao-ticket">
           <div className="ao-ticket-main">
-            <Pic src={addonImage} onError={failAddon} />
+            <AddonPic src={addonImage} onError={failAddon} {...picVideo} />
             <div className="ao-ticket-text">
               <span className="ao-ticket-lead">Un 2ᵉ article pour</span>
               <span className="ao-ticket-price">{formatFcfa(price)}<small>FCFA</small></span>
@@ -355,6 +471,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
           </div>
         </div>
         <p className="ao-ticket-name"><b>{name}</b></p>
+        {videoButton}
         <p className="ao-valid">Valable uniquement avec cette commande, livré dans le même colis.</p>
         <YesNo yes="Utiliser mon bon" yesAmount={plus} onYes={accept} onNo={decline} />
       </>
@@ -362,7 +479,7 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
     8: () => (
       <>
         <div className="ao-hero">
-          <Pic src={addonImage} className="" onError={failAddon} />
+          <AddonPic src={addonImage} className="" onError={failAddon} caption {...picVideo} />
           <span className="ao-hero-tag" id="ao-title">À ajouter à votre colis</span>
         </div>
         <div className="ao-info">
@@ -383,13 +500,14 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
       <>
         <p className="ao-lead" id="ao-title">Avant de continuer</p>
         <button type="button" className={`ao-switch-row${on ? ' is-selected' : ''}`} role="switch" aria-checked={on} onClick={toggle}>
-          <Pic src={addonImage} onError={failAddon} />
+          <AddonPic src={addonImage} onError={failAddon} inControl {...picVideo} />
           <span className="ao-switch-body">
             <span className="ao-name">Ajouter : {name}</span>
             <span className="ao-switch-prices"><span className="ao-now">+{formatFcfa(price)} <small>F</small></span>{was('F')}</span>
           </span>
           <span className="ao-switch" aria-hidden="true" />
         </button>
+        {videoButton}
         <div className="ao-actions">
           <button type="button" className="ao-btn" onClick={go}>Continuer <span className="ao-amt">{formatFcfa(on ? both : hostTotal)} F</span></button>
         </div>
@@ -397,9 +515,10 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
     ),
     10: () => (
       <>
-        <div className="ao-wrap" aria-hidden="true">
+        {/* Decoration only, unless the picture opens the video. */}
+        <div className="ao-wrap" aria-hidden={video ? undefined : 'true'}>
           <div className="ao-gift">
-            <Pic src={addonImage} className="ao-gift-pic" onError={failAddon} />
+            <AddonPic src={addonImage} className="ao-gift-pic" onError={failAddon} caption {...picVideo} />
             <span className="ao-gift-box" />
             <span className="ao-gift-lid" />
           </div>
@@ -428,6 +547,28 @@ const AddonOfferModal = ({ design, host, addon, onAccept, onDecline }) => {
         <button type="button" className="ao-close" aria-label="Fermer" onClick={close}><CloseIcon /></button>
         {designs[shown]()}
       </div>
+      {playerOpen && video && (
+        <div
+          ref={playerRef}
+          className="ao-player"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Vidéo : ${name}`}
+          onClick={(event) => { event.stopPropagation(); closePlayer() }}
+        >
+          <div className="ao-player-inner" style={{ '--ao-vr': videoAspectRatio(video) }} onClick={(event) => event.stopPropagation()}>
+            <button type="button" className="ao-player-close" onClick={closePlayer}>Fermer <CloseIcon /></button>
+            <div className="ao-player-box">
+              <ProductVideoPlayer
+                video={video}
+                label={`Vidéo : ${name}`}
+                onPlay={() => callbacksRef.current.onVideoEvent?.('product_video_play')}
+                onEnd={() => callbacksRef.current.onVideoEvent?.('product_video_end')}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

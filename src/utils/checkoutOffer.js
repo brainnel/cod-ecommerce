@@ -6,7 +6,8 @@
 //     { key: 'A', weight: 34, kind: 'none' },
 //     { key: 'B', weight: 33, kind: 'addon', available: true,
 //       addon: { product_id: 5512, sku_id: '5512001', price: 5000, list_price: 7500,
-//                name_fr: 'Porte-clés anti-stress', image: 'https://…/a.jpg', design: 1 } },
+//                name_fr: 'Porte-clés anti-stress', image: 'https://…/a.jpg', design: 1,
+//                video: { url, poster, width, height, duration_ms } | null } },
 //     { key: 'C', weight: 33, kind: 'qty', tiers: [{ qty: 2, pct: 10 }, { qty: 3, pct: 20 }] } ] }
 // `none` keeps today's checkout, `addon` offers one more product in a popup after Commander,
 // `qty` shows the quantity popup of the qty offer (utils/qtyOffer.js) with its own tiers.
@@ -15,6 +16,7 @@
 // device id with its own salt. Anything unexpected in the payload means "no offer".
 
 import { getCheckoutPricing } from './qtyOffer.js'
+import { normalizeProductVideo } from './productVideo.js'
 
 const SALT = 'co'
 const ARM_KEYS = ['A', 'B', 'C', 'D', 'E']
@@ -44,7 +46,10 @@ const normalizeAddon = (raw) => {
   if (!isText(nameFr, MAX_NAME_LENGTH)) return null
   if (image !== null && !(typeof image === 'string' && /^https:\/\/\S+$/.test(image))) return null
   if (!isInt(design, 1, DESIGN_COUNT)) return null
-  return { product_id: productId, sku_id: skuId, price, list_price: listPrice, name_fr: nameFr, image, design }
+  // The add-on's video (utils/productVideo.js) is optional: a missing or unusable one is null and
+  // the offer stays valid.
+  const video = normalizeProductVideo(raw.video)
+  return { product_id: productId, sku_id: skuId, price, list_price: listPrice, name_fr: nameFr, image, design, video }
 }
 
 const normalizeTiers = (raw) => {

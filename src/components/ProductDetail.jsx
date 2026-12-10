@@ -19,12 +19,14 @@ import {
   trackProductLandingView,
   trackProductClarityExposure,
   trackProductReviewTabClick,
-  trackProductSpecsOpen
+  trackProductSpecsOpen,
+  trackProductVideoEvent
 } from '../services/checkoutFunnelAnalytics';
 import { useAdTrackingContext } from '../hooks/useAdTrackingHooks.js';
 import QuantityModal from './QuantityModal';
 import QtyOfferModal from './QtyOfferModal';
 import AddonOfferModal from './AddonOfferModal';
+import ProductVideo from './ProductVideo';
 import ServiceInfo from './ServiceInfo';
 import ProductVariants from './ProductVariants';
 import logoImage from '../assets/logo.png';
@@ -42,6 +44,7 @@ import {
   canOfferAddon, getCheckoutOfferArm, getHostPricing, pickCheckoutArm, qtyArmCheckout,
   recallAddonDecision, rememberAddonDecision, rememberCheckoutArm
 } from '../utils/checkoutOffer';
+import { createVideoEventGate, normalizeProductVideo, pauseProductVideos } from '../utils/productVideo';
 import { clampCheckoutQuantity } from '../utils/checkoutQuantity';
 import { isClarityLanding, getStoredLandingReviews, buildProductSpecRows } from '../utils/landingPresentation';
 import { getCheckoutOptimizationAssignment, getProductClarityCopy } from '../utils/checkoutOptimizationExperiment';
@@ -285,6 +288,8 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
   const landingVariantReportRef = useRef(null);
   const qtyOfferReportRef = useRef(null);
   const checkoutOfferReportRef = useRef(null);
+  // Product videos: one play and one end event per video and page view (utils/productVideo.js).
+  const videoEventGateRef = useRef(null);
   const checkoutQuantityExperiment = useMemo(() => getCheckoutQuantityExperiment(), []);
   const imageLoadingPolicy = useMemo(() => getProductImageLoadingPolicy(), []);
   // Only what this page displays changes; `product` keeps the stored URLs for checkout.
@@ -332,6 +337,8 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
   // The arm itself ({ kind: 'none' | 'addon' | 'qty', ... }); a `qty` arm runs the quantity popup.
   const coArm = getCheckoutOfferArm(product?.checkout_offer, coArmInfo);
   const coQty = qtyArmCheckout(product, coArmInfo);
+  // The product's own video (contract section 10), or null: then the page has no video block.
+  const productVideo = useMemo(() => normalizeProductVideo(product?.video), [product?.video]);
   // Quantity-discount experiment (utils/qtyOffer.js), fixed for this visit like the landing
   // variant: when the view was reported without an offer, this visit keeps today's checkout.
   const qtyOfferCandidate = useMemo(() => (coCandidate ? null : pickQtyOfferArm({
@@ -495,6 +502,8 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
       // Same for the checkout-offer arm (co_exp / co_var), control arm included.
       checkoutOfferReportRef.current = { productKey: trackingKey, arm: coCandidate };
       rememberCheckoutArm(product.product_id, coCandidate);
+      // A new page view: its videos are counted from zero.
+      videoEventGateRef.current = createVideoEventGate();
       const landingSessionId = trackProductLandingView(product, {
         ad_id: adId,
         category_id: product.category_id,
@@ -699,6 +708,8 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
 
   const handleBuyNowClick = () => {
     preloadPaymentPage();
+    // The page's video does not go on playing behind the checkout or a popup.
+    pauseProductVideos();
     try {
       landingEngagementRef.current?.send?.('checkout_click');
     } catch (error) {
@@ -810,6 +821,23 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
     rememberAddonDecision(product.product_id, accepted ? 'accepted' : 'declined');
     trackQtyOfferEvent(accepted ? 'co_addon_accept' : 'co_addon_decline', checkoutSessionId, 1, accepted ? {} : { method });
     continueToCheckout(checkoutSessionId, { replace: Boolean(detail?.replaceHistory) });
+  };
+
+  // `product_video_play` / `product_video_end` of the page's own video ('landing') or of the
+  // add-on's in the popup ('addon_popup'), each once per video and page view.
+  const trackVideoEvent = (eventName, videoSrc, videoProductId) => {
+    if (!videoEventGateRef.current) videoEventGateRef.current = createVideoEventGate();
+    if (!videoEventGateRef.current(eventName, videoSrc, product.product_id, videoProductId)) return;
+    try {
+      trackProductVideoEvent(eventName, product, {
+        ad_id: adId,
+        video_src: videoSrc,
+        video_product_id: videoProductId,
+        ...(videoSrc === 'addon_popup' ? { session_id: addonPopup?.sessionId, ...checkoutQuantityExperiment } : {})
+      });
+    } catch (error) {
+      console.warn(`${eventName} 埋点失败:`, error);
+    }
   };
 
   const trackQtyOfferEvent = (eventName, sessionId, quantity, extra = {}) => {
@@ -1023,6 +1051,15 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
 
       {/* 产品描述与评价 */}
       <div className="product-description">
+        {/* The product's video, first thing under the price area (only when the product has one). */}
+        {productVideo && (
+          <ProductVideo
+            key={product.product_id}
+            video={productVideo}
+            onPlay={() => trackVideoEvent('product_video_play', 'landing', product.product_id)}
+            onEnd={() => trackVideoEvent('product_video_end', 'landing', product.product_id)}
+          />
+        )}
         <div className="product-info-tabs" role="tablist" aria-label="Informations produit">
           <button
             type="button"
@@ -1143,6 +1180,7 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
           addon={coArm.addon}
           onAccept={(detail) => handleAddonAnswer(true, null, detail)}
           onDecline={(method, detail) => handleAddonAnswer(false, method, detail)}
+          onVideoEvent={(eventName) => trackVideoEvent(eventName, 'addon_popup', coArm.addon.product_id)}
         />
       )}
 

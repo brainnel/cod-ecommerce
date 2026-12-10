@@ -14,7 +14,12 @@ import { getCheckoutPricing, getQtyOfferBucket, qtyOfferUnitPrice } from '../src
 
 const addon = (overrides = {}) => ({
   product_id: 5512, sku_id: '5512001', price: 5000, list_price: 7500,
-  name_fr: 'Porte-clés anti-stress', image: 'https://img.example/a.jpg', design: 1, ...overrides
+  name_fr: 'Porte-clés anti-stress', image: 'https://img.example/a.jpg', design: 1, video: null, ...overrides
+})
+const video = (overrides = {}) => ({
+  url: 'https://videos.example/page-videos/BRSP000082/7366bbf9d2ea.mp4',
+  poster: 'https://videos.example/page-videos/BRSP000082/7366bbf9d2ea.jpg',
+  width: 406, height: 720, duration_ms: 10900, ...overrides
 })
 const tiers = (pct2 = 10, pct3 = 20) => [{ qty: 2, pct: pct2 }, { qty: 3, pct: pct3 }]
 const none = (key, weight) => ({ key, weight, kind: 'none' })
@@ -62,6 +67,36 @@ test('`available` is product-api\'s boolean and counts as false when it is missi
   for (const value of [1, 0, 'true', null, {}]) {
     assert.equal(normalizeCheckoutOffer(withArms(none('A', 50), addonArm('B', 50, {}, value))), null, JSON.stringify(value))
   }
+})
+
+test('the add-on\'s video is optional: a usable one is kept, anything else is null and the offer stays valid', () => {
+  const withVideo = (value) => withArms(none('A', 50), addonArm('B', 50, { video: value }))
+  const videoOf = (payload) => normalizeCheckoutOffer(payload).arms[1].addon.video
+  assert.deepEqual(videoOf(withVideo(video())), video())
+  assert.deepEqual(normalizeCheckoutOffer(withVideo(video())), withVideo(video()))
+  // a poster, a size or a length that is unknown
+  assert.deepEqual(videoOf(withVideo(video({ poster: null, width: null, height: null, duration_ms: null }))),
+    { url: video().url, poster: null, width: null, height: null, duration_ms: null })
+  assert.deepEqual(videoOf(withVideo({ url: video().url, extra: 1 })), { url: video().url, poster: null, width: null, height: null, duration_ms: null })
+  // no video at all: the payload of before this field existed
+  const { video: _none, ...oldAddon } = addon()
+  const old = withArms(none('A', 50), { key: 'B', weight: 50, kind: 'addon', available: true, addon: oldAddon })
+  assert.equal(videoOf(old), null)
+  assert.deepEqual(normalizeCheckoutOffer(old), withArms(none('A', 50), addonArm('B', 50)))
+  // an unusable video never costs the offer
+  for (const value of [undefined, null, '', 'https://videos.example/v.mp4', 7, true, [], [video()], {},
+    video({ url: 'http://videos.example/v.mp4' }), video({ url: '//videos.example/v.mp4' }), video({ url: '' }), video({ url: null }),
+    video({ url: 'https://videos.example/a b.mp4' }), video({ url: 7 }), video({ poster: 'http://videos.example/v.jpg' }), video({ poster: '' }),
+    video({ poster: 7 }), video({ width: '406' }), video({ width: -1 }), video({ width: 406.5 }), video({ height: true }),
+    video({ duration_ms: '10900' }), video({ duration_ms: -5 }), video({ duration_ms: 10.9 })]) {
+    const normalized = normalizeCheckoutOffer(withVideo(value))
+    assert.notEqual(normalized, null, JSON.stringify(value))
+    assert.equal(normalized.arms[1].addon.video, null, JSON.stringify(value))
+    assert.deepEqual(normalized, withArms(none('A', 50), addonArm('B', 50)), JSON.stringify(value))
+    assert.equal(pickCheckoutArm(withVideo(value), 'device_abc').id, 12)
+  }
+  // the video changes nothing about the line that is ordered
+  assert.deepEqual(addonLine(armByKey(withVideo(video()), 'B')), { product_id: '5512', sku_id: '5512001', quantity: 1, unit_price: 5000, total_price: 5000 })
 })
 
 test('anything malformed means no offer for the whole payload', () => {
@@ -723,4 +758,102 @@ test('popup: an unknown design is design 1; without the picture designs 6, 8 and
   }
   // amounts are formatted like the rest of the site, also above a million
   assert.match(popup(1, { price: 1000000, list_price: 1250000 }), /\+1\u202f000\u202f000 <small>FCFA<\/small>/)
+})
+
+// ------------------------------------------- product video (contract section 10)
+
+test('popup: with a video the add-on picture carries a play badge in every design, and nothing of the video is loaded', () => {
+  const count = (html, text) => html.split(text).length - 1
+  for (let design = 1; design <= 10; design += 1) {
+    const html = popup(design, { video: video() })
+    assert.deepEqual(overlay(html), [`ao-overlay ao-d${design}`, String(design)])
+    assert.equal(count(html, 'class="ao-play"'), 1, `design ${design}`)
+    // the video itself only exists after the tap
+    assert.doesNotMatch(html, /<video|\.mp4|7366bbf9d2ea|ao-player/, `design ${design}`)
+    const textButtons = count(html, '<button type="button" class="ao-vid-link">')
+    if ([2, 3, 9].includes(design)) {
+      // inside the control the picture is a tap target, and the text button is the real button
+      assert.match(html, /<span class="ao-vid"[^>]*><img/, `design ${design}`)
+      assert.equal(textButtons, 1, `design ${design}`)
+    } else if (design === 7) {
+      assert.match(html, /<button type="button" class="ao-vid" aria-label="Voir la vidéo : Porte-clés anti-stress"><img/)
+      assert.equal(textButtons, 1)
+    } else {
+      assert.match(html, /<button type="button" class="ao-vid has-hint" aria-label="Voir la vidéo : Porte-clés anti-stress"><img/, `design ${design}`)
+      assert.match(html, /<span class="ao-vid-hint" aria-hidden="true">Voir la vidéo<\/span>/, `design ${design}`)
+      assert.equal(textButtons, 0, `design ${design}`)
+    }
+    if (textButtons) assert.match(html, /<div class="ao-vid-row"><button type="button" class="ao-vid-link"><svg[^>]*>.*?<\/svg>Voir la vidéo<\/button><\/div>/)
+    // the picture keeps its own class and place inside the badge's wrapper
+    assert.equal(count(html, 'src="https://img.example/a.jpg"'), 1, `design ${design}`)
+  }
+  // the gift of design 10 is decoration only as long as it opens nothing
+  assert.match(popup(10), /<div class="ao-wrap" aria-hidden="true">/)
+  assert.match(popup(10, { video: video() }), /<div class="ao-wrap"><div class="ao-gift"><button type="button" class="ao-vid has-hint"/)
+  // the controls of designs 2, 3 and 9 still start on "not added"
+  assert.match(popup(3, { video: video() }), /class="ao-bump" role="checkbox" aria-checked="false"/)
+  assert.match(popup(9, { video: video() }), /class="ao-switch-row" role="switch" aria-checked="false"/)
+  assert.match(popup(2, { video: video() }), /class="ao-opt plus" role="radio" aria-checked="false"/)
+})
+
+test('popup: without a picture the video has its text button; without a usable video nothing changes', () => {
+  for (let design = 1; design <= 10; design += 1) {
+    const html = popup(design, { image: null, video: video() }, design === 6 ? {} : { image: null })
+    assert.deepEqual(overlay(html)[1], [6, 8, 10].includes(design) ? '1' : String(design))
+    assert.doesNotMatch(html, /class="ao-vid[ "]|ao-play|<video|\.mp4/, `design ${design}`)
+    assert.equal(html.split('<button type="button" class="ao-vid-link">').length - 1, 1, `design ${design}`)
+  }
+  for (let design = 1; design <= 10; design += 1) {
+    const plain = popup(design)
+    assert.doesNotMatch(plain, /ao-vid|ao-play|ao-player|<video/, `design ${design}`)
+    for (const value of [null, undefined, {}, video({ url: 'http://videos.example/v.mp4' }), video({ poster: 7 }), 'https://videos.example/v.mp4']) {
+      assert.equal(popup(design, { video: value }), plain, `design ${design}: ${JSON.stringify(value)}`)
+    }
+  }
+})
+
+test('video events: play and end carry where the video is, whose it is, and the arm of the test', async () => {
+  await withBrowser(async ({ events }) => {
+    const product = { product_id: 'co-video', name_fr: 'Produit', price: 10000, skus: [], video: video(),
+      checkout_offer: only(addonArm('A', 100, { video: video() })) }
+    ssrCheckoutOffer.rememberCheckoutArm(product.product_id, ssrCheckoutOffer.pickCheckoutArm(product.checkout_offer, analytics.getCheckoutDeviceId()))
+    const landingSessionId = analytics.trackProductLandingView(product, { product_type: 'product' })
+    // the page's own video, before any checkout
+    assert.equal(analytics.trackProductVideoEvent('product_video_play', product, { video_src: 'landing', video_product_id: product.product_id }), landingSessionId)
+    assert.equal(analytics.trackProductVideoEvent('product_video_end', product, { video_src: 'landing', video_product_id: product.product_id }), landingSessionId)
+    // the add-on's video in the popup, inside the checkout session
+    const checkoutSessionId = analytics.beginCheckoutFunnel(product)
+    assert.equal(analytics.trackProductVideoEvent('product_video_play', product, { session_id: checkoutSessionId, video_src: 'addon_popup', video_product_id: 5512 }), checkoutSessionId)
+    assert.equal(analytics.trackProductVideoEvent('product_video_end', product, { session_id: checkoutSessionId, video_src: 'addon_popup', video_product_id: 5512 }), checkoutSessionId)
+    // only these two events
+    assert.equal(analytics.trackProductVideoEvent('product_video_pause', product, { video_src: 'landing', video_product_id: 1 }), null)
+    const sent = (await events()).filter((event) => event.event_name.startsWith('product_video_'))
+    assert.deepEqual(sent.map((e) => [e.event_name, e.session_id, e.properties.video_src, e.properties.video_product_id]), [
+      ['product_video_play', landingSessionId, 'landing', 'co-video'],
+      ['product_video_end', landingSessionId, 'landing', 'co-video'],
+      ['product_video_play', checkoutSessionId, 'addon_popup', '5512'],
+      ['product_video_end', checkoutSessionId, 'addon_popup', '5512']
+    ])
+    assert.notEqual(landingSessionId, checkoutSessionId)
+    for (const event of sent) {
+      assert.deepEqual([event.properties.co_exp, event.properties.co_var], [12, 'A'], event.event_name)
+      assert.equal(event.properties.product_id, 'co-video')
+      assert.equal(event.properties.landing_session_id, landingSessionId)
+      assert.equal('session_id' in event.properties, false)
+      assert.equal('qo_exp' in event.properties, false)
+    }
+  })
+  // a product outside any test: the same events without co_*; no landing session, no event
+  await withBrowser(async ({ events }) => {
+    const product = { product_id: 'plain-video', name_fr: 'Produit', price: 10000, skus: [], video: video() }
+    assert.equal(analytics.trackProductVideoEvent('product_video_play', product, { video_src: 'landing', video_product_id: 'plain-video' }), null)
+    ssrCheckoutOffer.rememberCheckoutArm(product.product_id, null)
+    analytics.trackProductLandingView(product, { product_type: 'product' })
+    analytics.trackProductVideoEvent('product_video_play', product, { video_src: 'landing', video_product_id: 'plain-video' })
+    const sent = await events()
+    assert.deepEqual(sent.map((e) => e.event_name), ['product_landing_view', 'product_video_play'])
+    assert.deepEqual([sent[1].properties.video_src, sent[1].properties.video_product_id], ['landing', 'plain-video'])
+    assert.equal('co_exp' in sent[1].properties, false)
+    assert.equal('co_var' in sent[1].properties, false)
+  })
 })

@@ -325,3 +325,77 @@
   .ao-d10 .ao-gift-pic, .ao-d10 .ao-gift-lid { animation-duration: .01s; animation-delay: 0s; }
   .ao-overlay .ao-opt, .ao-switch, .ao-switch::after { transition: none; }
 }
+
+/* ═════════════════════════════════════════════════════════════════════════════════════════════
+   Product video (contract section 10) — appended on 2026-12-10; nothing above this line changed.
+   Only present when the add-on has a video:
+   - `.ao-vid` wraps the add-on picture (a <button>; a <span> inside the controls of designs
+     2, 3 and 9), with the play badge `.ao-play` and, on the larger pictures (`.has-hint`), the
+     caption `.ao-vid-hint`;
+   - `.ao-vid-row` > `.ao-vid-link` is the text button of the designs whose picture is small
+     (2, 3, 7, 9) or missing;
+   - `.ao-player` is the player over the popup; `--ao-vr` on `.ao-player-inner` is the video's
+     width / height.
+   ═════════════════════════════════════════════════════════════════════════════════════════════ */
+.ao-overlay .ao-vid { position: relative; display: inline-block; flex: none; margin: 0; padding: 0; border: 0; border-radius: 12px; background: none; vertical-align: top; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ao-play { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(22, 22, 18, .64); color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, .9); pointer-events: none; }
+.ao-play svg { width: 15px; height: 15px; margin-left: 2px; }
+.ao-vid:active .ao-play { background: rgba(22, 22, 18, .84); }
+.ao-vid.has-hint .ao-play { margin-top: -24px; }
+.ao-vid-hint { position: absolute; left: 1px; right: 1px; bottom: 1px; padding: 3px 2px 4px; border-radius: 0 0 11px 11px; background: rgba(22, 22, 18, .68); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 1.2; text-align: center; white-space: nowrap; pointer-events: none; }
+
+/* Small pictures (2, 3, 7, 9): a smaller badge, no caption. */
+.ao-opt-pics .ao-play, .ao-bump .ao-play, .ao-switch-row .ao-play, .ao-d7 .ao-play { width: 26px; height: 26px; margin: -13px 0 0 -13px; }
+.ao-opt-pics .ao-play svg, .ao-bump .ao-play svg, .ao-switch-row .ao-play svg, .ao-d7 .ao-play svg { width: 12px; height: 12px; margin-left: 1px; }
+
+/* 2: the wrapper takes the place and the tilt of the add-on picture in the "two articles" option. */
+.ao-opt-pics .ao-vid { position: absolute; top: 6px; left: 50%; width: 78px; height: 78px; transform: translateX(-22%) rotate(6deg); }
+.ao-overlay .ao-opt.plus .ao-opt-pics .ao-vid img { position: static; width: 100%; height: 100%; transform: none; }
+/* 3, 9 */
+.ao-bump .ao-vid, .ao-switch-row .ao-vid { border-radius: 10px; }
+/* 4: the tilt moves from the picture to the wrapper; the caption sits at the top, clear of the percent badge. */
+.ao-d4 .ao-stick .ao-vid { border-radius: 16px; transform: rotate(-5deg); }
+.ao-d4 .ao-stick .ao-vid .ao-pic { transform: none; }
+.ao-d4 .ao-vid-hint { top: 1px; bottom: auto; padding: 4px 2px 3px; border-radius: 15px 15px 0 0; }
+.ao-d4 .ao-vid.has-hint .ao-play { margin-top: -10px; }
+/* 5 */
+.ao-d5 .ao-vid { border-radius: 14px; }
+.ao-d5 .ao-vid-hint { border-radius: 0 0 13px 13px; }
+/* 6 */
+.ao-d6 .ao-duo-item .ao-vid { width: 100%; max-width: 132px; border-radius: 14px; }
+.ao-d6 .ao-vid-hint { left: 0; right: 0; bottom: 0; border-radius: 0 0 14px 14px; }
+/* 7 */
+.ao-d7 .ao-ticket-main .ao-vid { border-radius: 50%; }
+/* 8: the whole photo is the button; a large badge with the caption as a pill under it. */
+.ao-d8 .ao-hero .ao-vid { display: block; width: 100%; height: 100%; border-radius: 0; }
+.ao-d8 .ao-play { width: 58px; height: 58px; margin: -29px 0 0 -29px; box-shadow: 0 0 0 3px rgba(255, 255, 255, .92), 0 8px 20px rgba(0, 0, 0, .28); }
+.ao-d8 .ao-play svg { width: 26px; height: 26px; margin-left: 4px; }
+.ao-d8 .ao-vid.has-hint .ao-play { margin-top: -38px; }
+.ao-d8 .ao-vid-hint { left: 50%; right: auto; bottom: 14px; padding: 6px 13px; border-radius: 20px; font-size: 12.5px; transform: translateX(-50%); }
+/* 10: the wrapper takes the picture's place and its rise; the box hides the lowest 12 px. */
+.ao-d10 .ao-gift .ao-vid { position: absolute; left: 21px; bottom: 34px; width: 108px; height: 108px; border-radius: 16px; animation: ao-rise .7s .25s cubic-bezier(.2, .9, .3, 1.1) both; }
+.ao-d10 .ao-gift .ao-vid .ao-gift-pic { position: static; width: 100%; height: 100%; animation: none; }
+.ao-d10 .ao-gift-box, .ao-d10 .ao-gift-lid { pointer-events: none; }
+.ao-d10 .ao-vid-hint { left: 0; right: 0; bottom: 12px; border-radius: 0; }
+.ao-d10 .ao-vid.has-hint .ao-play { margin-top: -28px; }
+
+/* Text button "Voir la vidéo". */
+.ao-vid-row { display: flex; margin-top: 8px; }
+.ao-d2 .ao-vid-row { justify-content: center; }
+.ao-card-body .ao-vid-row { margin-top: 2px; }
+.ao-overlay .ao-vid-link { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 13px 6px 11px; border: 1px solid #d9d7cd; border-radius: 18px; background: #fff; color: var(--ao-ink); font-size: 13px; font-weight: 700; line-height: 1.2; }
+.ao-overlay .ao-vid-link svg { flex: none; color: var(--ao-orange); }
+.ao-overlay .ao-vid-link:active { background: #f0efe8; }
+
+/* Player over the popup: the video at most 66 % of the screen height, its close button above it. */
+.ao-player { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 5; display: flex; align-items: center; justify-content: center; padding: max(14px, env(safe-area-inset-top, 0px)) 16px max(14px, env(safe-area-inset-bottom, 0px)); background: rgba(14, 14, 11, .84); animation: ao-fade-in .18s ease forwards; }
+.ao-player-inner { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(100%, calc(min(66vh, 540px) * var(--ao-vr, .5625))); width: min(100%, calc(min(66dvh, 540px) * var(--ao-vr, .5625))); }
+.ao-player-box { position: relative; width: 100%; border-radius: 14px; background: #000; overflow: hidden; box-shadow: 0 18px 44px rgba(0, 0, 0, .5); }
+.ao-player-box::before { content: ''; display: block; padding-top: calc(100% / var(--ao-vr, .5625)); }
+.ao-player-box video { position: absolute; top: 0; left: 0; display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.ao-overlay .ao-player-close { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 6px 12px 6px 15px; border: 0; border-radius: 20px; background: rgba(255, 255, 255, .17); color: #fff; font-size: 14px; font-weight: 700; line-height: 1.2; }
+.ao-overlay .ao-player-close:focus-visible { outline-color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ao-player, .ao-d10 .ao-gift .ao-vid { animation-duration: .01s; animation-delay: 0s; }
+}

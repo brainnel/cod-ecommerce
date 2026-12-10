@@ -690,6 +690,25 @@ export const trackProductSpecsOpen = (product, extra = {}) => {
   return landingSessionId
 }
 
+// Product videos (contract section 10): `product_video_play` when a video starts and
+// `product_video_end` when 95 % of it was watched; the caller sends each once per video and page
+// view. video_src: 'landing' (the product page's own block) or 'addon_popup'; video_product_id:
+// the product whose video it is. The landing block reports in the landing session, the add-on
+// popup in the checkout session it belongs to (extra.session_id). `product` is the page's
+// product, so the events carry its co_exp / co_var like every other event of a test.
+export const trackProductVideoEvent = (eventName, product, extra = {}) => {
+  if (eventName !== 'product_video_play' && eventName !== 'product_video_end') return null
+  const { session_id: checkoutSessionId, video_src: videoSrc, video_product_id: videoProductId, ...rest } = extra
+  const landingSessionId = rest.landing_session_id || getLandingSessionId()
+  const sessionId = checkoutSessionId || landingSessionId
+  if (!sessionId) return null
+  return trackCheckoutEvent(eventName, {
+    ...buildCheckoutProductProperties(product, { ...rest, landing_session_id: landingSessionId }),
+    video_src: videoSrc === 'addon_popup' ? 'addon_popup' : 'landing',
+    video_product_id: videoProductId === undefined || videoProductId === null ? null : String(videoProductId)
+  }, { sessionId })
+}
+
 export const beginCheckoutFunnel = (product, extra = {}) => {
   const nextContext = buildCheckoutProductProperties(product, extra)
   const existingSessionId = getCheckoutSessionId()
