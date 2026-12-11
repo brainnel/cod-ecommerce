@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { createServer } from 'vite'
 import {
-  normalizeQtyOffer, getQtyOfferBucket, pickQtyOfferArm, qtyOfferUnitPrice, getCheckoutPricing,
+  normalizeQtyOffer, getQtyOfferBucket, pickQtyOfferArm, qtyOfferUnitPrice, getCheckoutPricing, qtyOfferQuantities,
   qtyOfferEventProperties, rememberQtyOfferArm, recallQtyOfferArm, resolveQtyOfferArm,
   resetRememberedQtyOfferArms
 } from '../src/utils/qtyOffer.js'
@@ -300,4 +300,26 @@ test('popup: three radio tiles, 1 chosen by default, tiers above the stock sold 
   assert.match(html, /9\u202f000 \/ pièce/)
   assert.match(html, /Combien en voulez-vous \?/)
   assert.match(html, /Continuer/)
+})
+
+test('a 2-piece offer (the 3-piece tier gives no more discount) shows 1 and 2 only', () => {
+  const two = offer({ weight_b: 100, tiers: [{ qty: 2, pct: 20 }, { qty: 3, pct: 20 }] })
+  assert.deepEqual(qtyOfferQuantities(two), [1, 2])
+  assert.deepEqual(qtyOfferQuantities(offer()), [1, 2, 3])
+  assert.deepEqual(qtyOfferQuantities(offer({ tiers: [{ qty: 2, pct: 0 }, { qty: 3, pct: 20 }] })), [1, 2, 3])
+  assert.deepEqual(qtyOfferQuantities(offer({ tiers: [{ qty: 2, pct: 20 }, { qty: 3, pct: 10 }] })), [1, 2])
+  assert.deepEqual(qtyOfferQuantities(null), [1, 2, 3])
+
+  const product = { product_id: 'qo-popup-two', name_fr: 'Produit', price: 9000, stock: 50, image_url: ['https://x/a.jpg'], qty_offer: two }
+  const arm = { id: 1, arm: 'B', bucket: 80 }
+  const html = renderToStaticMarkup(createElement(QtyOfferModal, { product, offerArm: arm }))
+  assert.equal((html.match(/role="radio"/g) || []).length, 2)
+  assert.match(html, /class="qo-tiles two"/)
+  assert.match(html, /role="radio" aria-checked="true"[^>]*aria-label="1 pièce, 9\u202f000 FCFA"/)
+  assert.match(html, /aria-label="2 pièces, 14\u202f400 FCFA, -20 %"/)
+  assert.match(html, /7\u202f200 \/ pièce/)
+  assert.doesNotMatch(html, /3 pièces|Meilleur prix/)
+  // a third piece taken later on the checkout page keeps the 2-piece price per piece
+  assert.equal(getCheckoutPricing(product, 3, arm).unitPrice, 7200)
+  assert.equal(getCheckoutPricing(product, 3, arm).total, 21600)
 })

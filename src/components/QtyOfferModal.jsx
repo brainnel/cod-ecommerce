@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getCheckoutPricing } from '../utils/qtyOffer'
+import { getCheckoutPricing, qtyOfferQuantities } from '../utils/qtyOffer'
 import { getCheckoutQuantityLimit } from '../utils/checkoutQuantity'
 import './QtyOfferModal.css'
 
 // Quantity-discount popup (件数优化, arm B): design B "三列价格卡" of
 // output/quantity-discount-modal/index.html. Mounted when opened; the default choice is 1.
-const QUANTITIES = [1, 2, 3]
+// The tiles are 1 / 2 / 3 pieces, or 1 / 2 for a "2 pieces" offer (qtyOfferQuantities).
 const CLOSE_MS = 260
 
 const formatFcfa = (value) => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(value)
@@ -48,7 +48,8 @@ const QtyOfferModal = ({ product, offerArm, onSelect, onConfirm, onClose }) => {
 
   // Same cap as the checkout page's stepper, so a tier offered here is never clamped there.
   const limit = getCheckoutQuantityLimit(product)
-  const tiers = QUANTITIES.map((n) => ({ n, ...getCheckoutPricing(product, n, offerArm), disabled: n > limit }))
+  const quantities = qtyOfferQuantities(product?.qty_offer)
+  const tiers = quantities.map((n) => ({ n, ...getCheckoutPricing(product, n, offerArm), disabled: n > limit }))
   const selected = tiers.find((tier) => tier.n === quantity) || tiers[0]
   const image = Array.isArray(product?.image_url) ? product.image_url[0] : product?.image_url
 
@@ -114,7 +115,7 @@ const QtyOfferModal = ({ product, offerArm, onSelect, onConfirm, onClose }) => {
         <h3 className="qo-title" id="qo-title">Combien en voulez-vous ?</h3>
         <p className="qo-sub">Une seule livraison, gratuite, pour toute la commande</p>
 
-        <div className="qo-tiles" role="radiogroup" aria-label="Quantité">
+        <div className={`qo-tiles${quantities.length === 2 ? ' two' : ''}`} role="radiogroup" aria-label="Quantité">
           {tiers.map((tier) => {
             const tag = tagFor(tier.n, tier.pct)
             const isSelected = tier.n === quantity

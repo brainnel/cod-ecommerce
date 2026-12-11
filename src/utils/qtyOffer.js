@@ -65,6 +65,16 @@ export const qtyOfferPct = (quantity, offer) => {
   return quantity === 2 ? normalized.tiers[0].pct : normalized.tiers[1].pct
 }
 
+// The quantities the popup offers. An offer whose 3-piece tier gives no more discount than its
+// 2-piece tier is a "2 pieces" offer (加购迭代's quantity strategy sends tiers [{2, p}, {3, p}]):
+// the popup then shows 1 and 2 only. A third piece chosen later on the checkout page keeps the
+// 2-piece price per piece.
+export const qtyOfferQuantities = (offer) => {
+  const normalized = normalizeQtyOffer(offer)
+  if (!normalized) return [1, 2, 3]
+  return normalized.tiers[1].pct > normalized.tiers[0].pct ? [1, 2, 3] : [1, 2]
+}
+
 // unit(q) = floor((base * (100 - pct(q)) + 5000) / 10000) * 100: nearest 100 FCFA, half up.
 // Without a usable offer the base price is returned unchanged.
 export const qtyOfferUnitPrice = (base, quantity, offer) => {

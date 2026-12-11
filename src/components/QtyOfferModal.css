@@ -77,6 +77,10 @@
 .qo-sub { margin: 0 0 20px; text-align: center; font-size: 12px; color: var(--qo-muted); }
 
 .qo-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+/* A "2 pieces" offer shows two tiles: wider, with more air between them. */
+.qo-tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.qo-tiles.two .qo-stack { height: 84px; }
+.qo-tiles.two .qo-stack img { width: 64px; height: 64px; }
 
 .qo-tile {
   position: relative;
