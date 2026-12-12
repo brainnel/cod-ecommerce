@@ -2229,13 +2229,12 @@ const PaymentPage = () => {
           src={addonBump.image}
           alt=""
           className="checkout-addon-image"
-          loading="lazy"
           decoding="async"
           onError={() => setAddonImageFailed(true)}
         />
       )}
       <div className="checkout-addon-info">
-        <div className="checkout-bump-label">Offre avec votre commande</div>
+        <div className="checkout-bump-label">Offre spéciale</div>
         <div className="checkout-addon-name">{addonBump.name_fr}</div>
         <div className="checkout-bump-price">
           +{formatQtyOfferAmount(addonBump.price)} FCFA

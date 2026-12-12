@@ -2490,6 +2490,20 @@
   text-transform: uppercase;
 }
 
+/* The offer's name may take two lines: the customer has not seen this product before. */
+.checkout-bump .checkout-addon-name {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.checkout-bump .checkout-addon-image {
+  width: 52px;
+  height: 52px;
+}
+
 .checkout-bump-price {
   color: #20242a;
   font-size: 13px;
