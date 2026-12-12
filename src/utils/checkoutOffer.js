@@ -11,6 +11,8 @@
 //     { key: 'C', weight: 33, kind: 'qty', tiers: [{ qty: 2, pct: 10 }, { qty: 3, pct: 20 }] } ] }
 // `none` keeps today's checkout, `addon` offers one more product in a popup after Commander,
 // `qty` shows the quantity popup of the qty offer (utils/qtyOffer.js) with its own tiers.
+// The payload may carry `inline_pct` (0–100): that share of the devices gets the add-on as a card
+// on the checkout page instead of the popup (getAddonMode below); absent means 0.
 //
 // A device always gets the same arm of one test: the bucket is a hash of the test id and the
 // device id with its own salt. Anything unexpected in the payload means "no offer".
@@ -19,6 +21,8 @@ import { getCheckoutPricing } from './qtyOffer.js'
 import { normalizeProductVideo } from './productVideo.js'
 
 const SALT = 'co'
+// The popup / checkout-card split has its own salt, so it does not follow the arm.
+const MODE_SALT = 'com'
 const ARM_KEYS = ['A', 'B', 'C', 'D', 'E']
 const MAX_PCT = 60
 const MIN_ADDON_PRICE = 100
@@ -88,25 +92,64 @@ export const normalizeCheckoutOffer = (raw) => {
     const { id, active, arms } = raw
     if (!isInt(id, 1, Number.MAX_SAFE_INTEGER) || typeof active !== 'boolean') return null
     if (!Array.isArray(arms) || arms.length < 1 || arms.length > ARM_KEYS.length) return null
+    const inlinePct = isAbsent(raw.inline_pct) ? 0 : raw.inline_pct
+    if (!isInt(inlinePct, 0, 100)) return null
     const normalized = arms.map(normalizeArm)
     if (normalized.some((arm) => !arm)) return null
     if (normalized.reduce((sum, arm) => sum + arm.weight, 0) !== 100) return null
-    return { id, active, arms: normalized }
+    return inlinePct > 0 ? { id, active, inline_pct: inlinePct, arms: normalized } : { id, active, arms: normalized }
   } catch {
     return null
   }
 }
 
-export const getCheckoutOfferBucket = (id, deviceId) => {
+const hashBucket = (salt, id, deviceId) => {
   if (!Number.isInteger(id) || id <= 0) return null
   if (typeof deviceId !== 'string' || !deviceId.trim()) return null
-  const text = `${SALT}:${id}:${deviceId}`
+  const text = `${salt}:${id}:${deviceId}`
   let hash = 2166136261
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i)
     hash = Math.imul(hash, 16777619)
   }
   return (hash >>> 0) % 100
+}
+
+export const getCheckoutOfferBucket = (id, deviceId) => hashBucket(SALT, id, deviceId)
+
+const MODE_OVERRIDE_KEY = 'cod_co_mode_override'
+const ADDON_MODES = ['popup', 'inline']
+
+// Test aid: `?co_mode=inline` (or popup) on any page of the site fixes the mode for this tab, so a
+// person can look at either flow whatever the share is. Kept in sessionStorage: the checkout page
+// has another address.
+export const readAddonModeOverride = (search, storage) => {
+  try {
+    const query = search ?? (typeof window === 'undefined' ? '' : window.location.search)
+    const store = storage === undefined ? (typeof window === 'undefined' ? null : window.sessionStorage) : storage
+    const asked = new URLSearchParams(query || '').get('co_mode')
+    if (ADDON_MODES.includes(asked)) {
+      try { store?.setItem(MODE_OVERRIDE_KEY, asked) } catch { /* the address still says it */ }
+      return asked
+    }
+    const kept = store?.getItem(MODE_OVERRIDE_KEY)
+    return ADDON_MODES.includes(kept) ? kept : null
+  } catch {
+    return null
+  }
+}
+
+// How this device is offered the add-on of an `addon` arm: 'popup' (after Commander, before the
+// checkout) or 'inline' (a card on the checkout page; nothing stands before the checkout).
+// `inline_pct` of the devices get 'inline'. Without a usable device id: 'popup', as before.
+export const getAddonMode = (offer, deviceId, override = readAddonModeOverride()) => {
+  const normalized = normalizeCheckoutOffer(offer)
+  if (normalized && ADDON_MODES.includes(override)) return override
+  const pct = normalized?.inline_pct || 0
+  if (pct <= 0) return 'popup'
+  if (pct >= 100) return 'inline'
+  const bucket = hashBucket(MODE_SALT, normalized.id, deviceId)
+  return bucket !== null && bucket < pct ? 'inline' : 'popup'
 }
 
 // Returns { id, arm: 'A'..'E', bucket }, or null: no usable offer, a paused one, no device id.

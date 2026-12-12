@@ -41,7 +41,7 @@ import { getLandingImageOptimization } from '../utils/landingImageOptimization';
 import { pickLandingVariant, landingVariantEventProperties } from '../utils/landingExperiment';
 import { pickQtyOfferArm, rememberQtyOfferArm } from '../utils/qtyOffer';
 import {
-  canOfferAddon, getCheckoutOfferArm, getHostPricing, pickCheckoutArm, qtyArmCheckout,
+  canOfferAddon, getAddonMode, getCheckoutOfferArm, getHostPricing, pickCheckoutArm, qtyArmCheckout,
   recallAddonDecision, rememberAddonDecision, rememberCheckoutArm
 } from '../utils/checkoutOffer';
 import { createVideoEventGate, normalizeProductVideo, pauseProductVideos } from '../utils/productVideo';
@@ -750,12 +750,18 @@ const ProductDetail = ({ productId = "194", initialProduct = null }) => {
 
     // Checkout-offer `addon` arm: the add-on is offered once per visit, while it is in stock.
     if (canOfferAddon(coArm, product.product_id) && !recallAddonDecision(product.product_id)) {
-      setAddonPopup({ sessionId: checkoutSessionId });
-      trackQtyOfferEvent('co_popup_view', checkoutSessionId, defaultQuantity, {
-        co_kind: 'addon',
-        co_design: coArm.addon.design
-      });
-      return;
+      // 'inline' devices go straight to the checkout, which shows the add-on as a card
+      // (PaymentPage); the event marks the same moment as the popup's, so both count alike.
+      if (getAddonMode(product.checkout_offer, getCheckoutDeviceId()) === 'inline') {
+        trackQtyOfferEvent('co_inline_view', checkoutSessionId, defaultQuantity, { co_kind: 'addon' });
+      } else {
+        setAddonPopup({ sessionId: checkoutSessionId });
+        trackQtyOfferEvent('co_popup_view', checkoutSessionId, defaultQuantity, {
+          co_kind: 'addon',
+          co_design: coArm.addon.design
+        });
+        return;
+      }
     }
 
     continueToCheckout(checkoutSessionId);

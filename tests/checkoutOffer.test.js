@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { createServer } from 'vite'
 import {
-  normalizeCheckoutOffer, getCheckoutOfferBucket, pickCheckoutArm, armByKey, getCheckoutOfferArm, canOfferAddon,
+  normalizeCheckoutOffer, getCheckoutOfferBucket, pickCheckoutArm, armByKey, getCheckoutOfferArm, canOfferAddon, getAddonMode,
+  readAddonModeOverride,
   addonLine, qtyArmAsQtyOffer, qtyArmCheckout, getHostPricing, checkoutOfferOrderParts, readCheckoutOfferOrder,
   checkoutOfferEventProperties, rememberCheckoutArm, recallCheckoutArm, rememberAddonDecision, recallAddonDecision,
   resolveCheckoutArm, resetRememberedCheckoutArms
@@ -856,4 +857,70 @@ test('video events: play and end carry where the video is, whose it is, and the 
     assert.equal('co_exp' in sent[1].properties, false)
     assert.equal('co_var' in sent[1].properties, false)
   })
+})
+
+// ------------------------------------------------------------------ popup or card on the checkout page
+
+test('inline_pct is kept when it is 1..100, absent means 0, anything else is no offer', () => {
+  assert.equal(normalizeCheckoutOffer(offer()).inline_pct, undefined)
+  assert.equal(normalizeCheckoutOffer(offer({ inline_pct: 0 })).inline_pct, undefined)
+  assert.equal(normalizeCheckoutOffer(offer({ inline_pct: null })).inline_pct, undefined)
+  assert.deepEqual(normalizeCheckoutOffer(offer({ inline_pct: 50 })), offer({ inline_pct: 50 }))
+  assert.equal(normalizeCheckoutOffer(offer({ inline_pct: 100 })).inline_pct, 100)
+  for (const value of [-1, 101, 12.5, '50', true, {}, []]) {
+    assert.equal(normalizeCheckoutOffer(offer({ inline_pct: value })), null, JSON.stringify(value))
+  }
+  // the arm of a device does not move when the share is set
+  for (const device of devices.slice(0, 500)) {
+    assert.deepEqual(pickCheckoutArm(offer({ inline_pct: 50 }), device), pickCheckoutArm(offer(), device))
+  }
+})
+
+test('getAddonMode: popup without a share, inline for that share of the devices, whatever the arm', () => {
+  const two = (pct) => withArms(addonArm('A', 50), addonArm('B', 50, { product_id: 77, sku_id: '77001' }))
+  const withPct = (pct) => ({ ...two(), ...(pct === undefined ? {} : { inline_pct: pct }) })
+  for (const device of devices.slice(0, 200)) {
+    assert.equal(getAddonMode(withPct(), device), 'popup')
+    assert.equal(getAddonMode(withPct(0), device), 'popup')
+    assert.equal(getAddonMode(withPct(100), device), 'inline')
+  }
+  assert.equal(getAddonMode(withPct(50), ''), 'popup')
+  assert.equal(getAddonMode(withPct(50)), 'popup')
+  assert.equal(getAddonMode(null, devices[0]), 'popup')
+  assert.equal(getAddonMode({ ...withPct(50), inline_pct: 'x' }, devices[0]), 'popup')
+  const byArm = { A: { inline: 0, popup: 0 }, B: { inline: 0, popup: 0 } }
+  for (const device of devices) {
+    const mode = getAddonMode(withPct(50), device)
+    assert.equal(getAddonMode(withPct(50), device), mode)
+    byArm[pickCheckoutArm(withPct(50), device).arm][mode] += 1
+  }
+  for (const key of ['A', 'B']) {
+    const total = byArm[key].inline + byArm[key].popup
+    const share = (byArm[key].inline / total) * 100
+    assert.ok(Math.abs(share - 50) <= 3, `arm ${key}: ${share.toFixed(2)} % inline`)
+  }
+  let inline20 = 0
+  for (const device of devices) if (getAddonMode(withPct(20), device) === 'inline') inline20 += 1
+  assert.ok(Math.abs(inline20 / devices.length * 100 - 20) <= 2, `20 %: ${(inline20 / devices.length * 100).toFixed(2)}`)
+  // a device that is inline at 20 % stays inline at 50 %
+  for (const device of devices.slice(0, 2000)) {
+    if (getAddonMode(withPct(20), device) === 'inline') assert.equal(getAddonMode(withPct(50), device), 'inline')
+  }
+})
+
+test('?co_mode= fixes the mode for the tab; nothing else in the address does', () => {
+  const store = mem()
+  assert.equal(readAddonModeOverride('', store), null)
+  assert.equal(readAddonModeOverride('?co_mode=both', store), null)
+  assert.equal(readAddonModeOverride('?product_id=1&co_mode=inline', store), 'inline')
+  assert.equal(readAddonModeOverride('?step=1', store), 'inline')
+  assert.equal(readAddonModeOverride('?co_mode=popup', store), 'popup')
+  assert.equal(readAddonModeOverride('', store), 'popup')
+  assert.equal(readAddonModeOverride('?co_mode=inline', null), 'inline')
+  assert.equal(readAddonModeOverride('', null), null)
+  const plain = withArms(addonArm('A', 100))
+  assert.equal(getAddonMode(plain, devices[0], 'inline'), 'inline')
+  assert.equal(getAddonMode({ ...plain, inline_pct: 100 }, devices[0], 'popup'), 'popup')
+  assert.equal(getAddonMode({ ...plain, inline_pct: 100 }, devices[0], null), 'inline')
+  assert.equal(getAddonMode(null, devices[0], 'inline'), 'popup')
 })

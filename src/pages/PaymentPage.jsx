@@ -48,8 +48,8 @@ import { validateCheckoutDeliveryArea } from '../utils/checkoutDeliveryArea'
 import { clampCheckoutQuantity, getCheckoutQuantityLimit } from '../utils/checkoutQuantity'
 import { resolveQtyOfferArm } from '../utils/qtyOffer'
 import {
-  checkoutOfferOrderParts, getCheckoutOfferArm, getHostPricing, readCheckoutOfferOrder,
-  rememberAddonDecision, resolveCheckoutArm
+  canOfferAddon, checkoutOfferOrderParts, getAddonMode, getCheckoutOfferArm, getHostPricing,
+  readCheckoutOfferOrder, rememberAddonDecision, resolveCheckoutArm
 } from '../utils/checkoutOffer'
 import {
   buildCheckoutDistrictCacheEntry,
@@ -284,6 +284,15 @@ const PaymentPage = () => {
   const [addonDecision, setAddonDecision] = useState(() => coArmInfo?.addon || null)
   const [addonImageFailed, setAddonImageFailed] = useState(false)
   const addon = coArm?.kind === 'addon' && addonDecision === 'accepted' ? coArm.addon : null
+  // 'inline' devices (utils/checkoutOffer.js getAddonMode) saw no popup: while the add-on is not a
+  // line of this checkout, the page offers it as a card with one button, as long as it is in stock.
+  const addonBump = useMemo(() => (
+    !addon && canOfferAddon(coArm, product?.product_id)
+      && getAddonMode(product?.checkout_offer, getCheckoutDeviceId()) === 'inline'
+      ? coArm.addon
+      : null
+  ), [addon, coArm, product])
+  const addonBumpShownRef = useRef(false)
   // Quantity-discount experiment (utils/qtyOffer.js): arm B prices this checkout and the order
   // with the offer that travels in the product. Without it, the numbers are today's.
   const qtyOfferArm = useMemo(() => (isBundleFlow || coArmInfo ? null : resolveQtyOfferArm({
@@ -725,6 +734,25 @@ const PaymentPage = () => {
     rememberAddonDecision(product.product_id, 'removed')
     trackPaymentEvent('co_addon_remove', {})
   }
+
+  // "Ajouter" on the add-on card ('inline' devices): the add-on becomes a line of this checkout.
+  const handleAddAddon = () => {
+    if (!addonBump) return
+    setAddonDecision('accepted')
+    rememberAddonDecision(product.product_id, 'accepted')
+    trackPaymentEvent('co_addon_accept', { method: 'inline' })
+  }
+
+  // The card was put on the page: reported once per page load.
+  useEffect(() => {
+    if (!addonBump || addonBumpShownRef.current) return
+    addonBumpShownRef.current = true
+    try {
+      deliveryAreaTrackerRef.current?.('co_inline_show', { co_kind: 'addon' })
+    } catch (error) {
+      console.warn('co_inline_show 埋点失败:', error)
+    }
+  }, [addonBump])
 
   const getPaymentNavigationState = (overrides = {}) => {
     const nextState = {
@@ -2194,6 +2222,29 @@ const PaymentPage = () => {
       </div>
     </>
   ) : null
+  const addonBumpContent = addonBump ? (
+    <>
+      {addonBump.image && !addonImageFailed && (
+        <img
+          src={addonBump.image}
+          alt=""
+          className="checkout-addon-image"
+          loading="lazy"
+          decoding="async"
+          onError={() => setAddonImageFailed(true)}
+        />
+      )}
+      <div className="checkout-addon-info">
+        <div className="checkout-bump-label">Offre avec votre commande</div>
+        <div className="checkout-addon-name">{addonBump.name_fr}</div>
+        <div className="checkout-bump-price">
+          +{formatQtyOfferAmount(addonBump.price)} FCFA
+          {addonBump.list_price > addonBump.price && <s>{formatQtyOfferAmount(addonBump.list_price)}</s>}
+        </div>
+      </div>
+      <button type="button" className="checkout-bump-add" onClick={handleAddAddon}>+ Ajouter</button>
+    </>
+  ) : null
   const fullNameReady = userInfo.fullName.trim().length > 0 && !errors.fullName
   const phoneReady = isValidCheckoutPhone(userInfo.phone) && !errors.phone
   const addressValidationState = validateCheckoutAddress(userInfo.addressDescription, {
@@ -2251,7 +2302,7 @@ const PaymentPage = () => {
               <h2 className="section-title">Sélectionnez votre district</h2>
             )}
             {isInlineQuantityVariant && (
-              <div className={`inline-quantity-card${addon ? ' has-addon' : ''}`}>
+              <div className={`inline-quantity-card${addon || addonBump ? ' has-addon' : ''}`}>
                 <img
                   src={product.image_url?.[0]}
                   alt={product.name_fr}
@@ -2299,6 +2350,7 @@ const PaymentPage = () => {
                   </div>
                 </div>
                 {addon && <div className="checkout-addon inline-quantity-addon">{addonLineContent}</div>}
+                {addonBump && <div className="checkout-addon checkout-bump inline-quantity-addon">{addonBumpContent}</div>}
                 <div className="inline-quantity-total">
                   <span>Total</span>
                   {pricing.saved > 0 ? (
@@ -2677,6 +2729,7 @@ const PaymentPage = () => {
                   <div className="order-item-total">{displayAmount(totalPrice)} FCFA</div>
                 </div>
                 {addon && <div className="checkout-addon order-summary-addon">{addonLineContent}</div>}
+                {addonBump && <div className="checkout-addon checkout-bump order-summary-addon">{addonBumpContent}</div>}
                 
                 <div className="order-totals">
                   <div className="total-row">
