@@ -2504,6 +2504,115 @@
   height: 52px;
 }
 
+/* With a video (contract section 10) the add-on's picture is a button with a play badge. */
+.checkout-addon-video {
+  position: relative;
+  flex: none;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  line-height: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.checkout-addon-video .checkout-addon-image {
+  display: block;
+}
+
+.checkout-addon-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  border-radius: 50%;
+  background: rgba(22, 22, 18, 0.64);
+  color: #fff;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.checkout-addon-play svg {
+  margin-left: 1px;
+}
+
+.checkout-addon-video:active .checkout-addon-play {
+  background: rgba(22, 22, 18, 0.84);
+}
+
+.checkout-addon-video:focus-visible {
+  outline: 3px solid #166534;
+  outline-offset: 2px;
+}
+
+.checkout-bump-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A card with a video has two rows: picture and text, then "Voir la vidéo" beside "+ Ajouter". */
+.checkout-bump.has-video {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.checkout-bump.has-video .checkout-addon-image {
+  width: 60px;
+  height: 60px;
+}
+
+.checkout-bump.has-video .checkout-addon-play {
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+}
+
+.checkout-bump.has-video .checkout-bump-actions {
+  flex: 1 0 100%;
+}
+
+.checkout-bump.has-video .checkout-bump-video,
+.checkout-bump.has-video .checkout-bump-add {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.checkout-bump-video {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1.5px solid #2f9e62;
+  border-radius: 999px;
+  background: #fff;
+  color: #1f6f46;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.checkout-bump-video:active {
+  background: #e7f6ed;
+}
+
+.checkout-bump-video:focus-visible {
+  outline: 3px solid #166534;
+  outline-offset: 2px;
+}
+
 .checkout-bump-price {
   color: #20242a;
   font-size: 13px;

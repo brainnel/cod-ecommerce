@@ -813,6 +813,33 @@ test('popup: without a picture the video has its text button; without a usable v
   }
 })
 
+test('checkout page: an add-on with a video has a play badge on its picture, and its card a "Voir la vidéo" button', () => {
+  for (const experiment of [{ checkout_quantity_variant: 'single_page_checkout' }, { checkout_quantity_variant: 'inline_quantity' }]) {
+    const page = (productId, decision, addonOverrides) => {
+      const product = { ...base, product_id: productId, checkout_offer: { ...only(addonArm('A', 100, addonOverrides)), inline_pct: 100 } }
+      ssrCheckoutOffer.rememberCheckoutArm(productId, { id: 12, arm: 'A', bucket: 5 })
+      if (decision) ssrCheckoutOffer.rememberAddonDecision(productId, decision)
+      return renderPayment({ product, quantity: 1, checkoutQuantityExperiment: experiment })
+    }
+    // the card ('inline' devices, no answer yet)
+    const card = page('co-vid-card', null, { video: video() })
+    assert.match(card, /class="checkout-addon checkout-bump has-video (inline-quantity-addon|order-summary-addon)"/)
+    assert.match(card, /<button type="button" class="checkout-addon-video" aria-label="Voir la vidéo : Porte-clés anti-stress"><img src="https:\/\/img\.example\/a\.jpg" alt="" class="checkout-addon-image"/)
+    assert.match(card, /<div class="checkout-bump-actions"><button type="button" class="checkout-bump-video">.*?<span>Voir la vidéo<\/span><\/button><button type="button" class="checkout-bump-add">\+ Ajouter<\/button><\/div>/)
+    // nothing of the video is on the page before the tap
+    assert.doesNotMatch(card, /<video|av-overlay/)
+    // without a video: the card of before
+    const plain = page('co-vid-none', null, {})
+    assert.match(plain, /class="checkout-addon checkout-bump (inline-quantity-addon|order-summary-addon)"/)
+    assert.match(plain, /<div class="checkout-bump-actions"><button type="button" class="checkout-bump-add">\+ Ajouter<\/button><\/div>/)
+    assert.doesNotMatch(plain, /has-video|checkout-addon-video|Voir la vidéo/)
+    // the accepted line keeps the play badge
+    const accepted = page('co-vid-yes', 'accepted', { video: video() })
+    assert.match(accepted, /<button type="button" class="checkout-addon-video" aria-label="Voir la vidéo : Porte-clés anti-stress">/)
+    assert.doesNotMatch(accepted, /checkout-bump/)
+  }
+})
+
 test('video events: play and end carry where the video is, whose it is, and the arm of the test', async () => {
   await withBrowser(async ({ events }) => {
     const product = { product_id: 'co-video', name_fr: 'Produit', price: 10000, skus: [], video: video(),
@@ -826,6 +853,8 @@ test('video events: play and end carry where the video is, whose it is, and the 
     const checkoutSessionId = analytics.beginCheckoutFunnel(product)
     assert.equal(analytics.trackProductVideoEvent('product_video_play', product, { session_id: checkoutSessionId, video_src: 'addon_popup', video_product_id: 5512 }), checkoutSessionId)
     assert.equal(analytics.trackProductVideoEvent('product_video_end', product, { session_id: checkoutSessionId, video_src: 'addon_popup', video_product_id: 5512 }), checkoutSessionId)
+    // the add-on's video opened on the checkout page, in the same checkout session
+    assert.equal(analytics.trackProductVideoEvent('product_video_play', product, { session_id: checkoutSessionId, video_src: 'addon_checkout', video_product_id: 5512 }), checkoutSessionId)
     // only these two events
     assert.equal(analytics.trackProductVideoEvent('product_video_pause', product, { video_src: 'landing', video_product_id: 1 }), null)
     const sent = (await events()).filter((event) => event.event_name.startsWith('product_video_'))
@@ -833,7 +862,8 @@ test('video events: play and end carry where the video is, whose it is, and the 
       ['product_video_play', landingSessionId, 'landing', 'co-video'],
       ['product_video_end', landingSessionId, 'landing', 'co-video'],
       ['product_video_play', checkoutSessionId, 'addon_popup', '5512'],
-      ['product_video_end', checkoutSessionId, 'addon_popup', '5512']
+      ['product_video_end', checkoutSessionId, 'addon_popup', '5512'],
+      ['product_video_play', checkoutSessionId, 'addon_checkout', '5512']
     ])
     assert.notEqual(landingSessionId, checkoutSessionId)
     for (const event of sent) {

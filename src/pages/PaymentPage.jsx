@@ -24,6 +24,7 @@ import {
   resumeCheckoutSession,
   startCheckoutSession,
   trackCheckoutEvent,
+  trackProductVideoEvent,
   updateCheckoutContext
 } from '../services/checkoutFunnelAnalytics'
 import { DISTRICT_CENTERS, DEFAULT_CENTER, DEFAULT_ZOOM } from '../constants/districtCenters'
@@ -47,6 +48,10 @@ import {
 import { validateCheckoutDeliveryArea } from '../utils/checkoutDeliveryArea'
 import { clampCheckoutQuantity, getCheckoutQuantityLimit } from '../utils/checkoutQuantity'
 import { resolveQtyOfferArm } from '../utils/qtyOffer'
+import { createVideoEventGate } from '../utils/productVideo.js'
+import AddonVideoDialog from '../components/AddonVideoDialog'
+import { useAddonVideoDialog } from '../hooks/useAddonVideoDialog'
+import { PlayIcon } from '../components/ProductVideoPlayer'
 import {
   canOfferAddon, checkoutOfferOrderParts, getAddonMode, getCheckoutOfferArm, getHostPricing,
   readCheckoutOfferOrder, rememberAddonDecision, resolveCheckoutArm
@@ -736,11 +741,40 @@ const PaymentPage = () => {
   }
 
   // "Ajouter" on the add-on card ('inline' devices): the add-on becomes a line of this checkout.
-  const handleAddAddon = () => {
+  // `fromVideo`: the button under the add-on's video.
+  const handleAddAddon = (fromVideo = false) => {
     if (!addonBump) return
     setAddonDecision('accepted')
     rememberAddonDecision(product.product_id, 'accepted')
-    trackPaymentEvent('co_addon_accept', { method: 'inline' })
+    trackPaymentEvent('co_addon_accept', { method: 'inline', ...(fromVideo === true ? { accept_from: 'video' } : {}) })
+  }
+
+  // The add-on's video (contract section 10), over the page: opened from the add-on's picture or
+  // from "Voir la vidéo" on the card. Back closes it (components/AddonVideoDialog.jsx).
+  // `product_video_play` / `product_video_end` with video_src 'addon_checkout', each once per
+  // page view, in the checkout session.
+  const addonVideoDialog = useAddonVideoDialog()
+  const addonVideoGateRef = useRef(null)
+  const offeredAddon = addon || addonBump
+  const trackAddonVideoEvent = (eventName) => {
+    if (!offeredAddon) return
+    if (!addonVideoGateRef.current) addonVideoGateRef.current = createVideoEventGate()
+    if (!addonVideoGateRef.current(eventName, 'addon_checkout', product.product_id, offeredAddon.product_id)) return
+    try {
+      trackProductVideoEvent(eventName, product, {
+        session_id: ensureCheckoutSession(),
+        ad_id: adId,
+        video_src: 'addon_checkout',
+        video_product_id: offeredAddon.product_id,
+        ...checkoutQuantityExperiment
+      })
+    } catch (error) {
+      console.warn(`${eventName} 埋点失败:`, error)
+    }
+  }
+  const handleAddAddonFromVideo = () => {
+    addonVideoDialog.close()
+    handleAddAddon(true)
   }
 
   // The card was put on the page: reported once per page load.
@@ -2201,18 +2235,35 @@ const PaymentPage = () => {
   // Arm B (and a checkout with an add-on line) shows its amounts grouped (25 500); everything
   // else keeps today's display.
   const displayAmount = (value) => (pricing.offerId || addon ? formatQtyOfferAmount(value) : value)
+  // The add-on's picture. With a video it is a button with a play badge that opens the video.
+  const renderAddonImage = (item, lazy) => {
+    if (!item.image || addonImageFailed) return null
+    const image = (
+      <img
+        src={item.image}
+        alt=""
+        className="checkout-addon-image"
+        loading={lazy ? 'lazy' : undefined}
+        decoding="async"
+        onError={() => setAddonImageFailed(true)}
+      />
+    )
+    if (!item.video) return image
+    return (
+      <button
+        type="button"
+        className="checkout-addon-video"
+        aria-label={`Voir la vidéo : ${item.name_fr}`}
+        onClick={addonVideoDialog.open}
+      >
+        {image}
+        <span className="checkout-addon-play" aria-hidden="true"><PlayIcon size={12} /></span>
+      </button>
+    )
+  }
   const addonLineContent = addon ? (
     <>
-      {addon.image && !addonImageFailed && (
-        <img
-          src={addon.image}
-          alt=""
-          className="checkout-addon-image"
-          loading="lazy"
-          decoding="async"
-          onError={() => setAddonImageFailed(true)}
-        />
-      )}
+      {renderAddonImage(addon, true)}
       <div className="checkout-addon-info">
         <div className="checkout-addon-name">{addon.name_fr}</div>
         <div className="checkout-addon-offer">
@@ -2222,17 +2273,11 @@ const PaymentPage = () => {
       </div>
     </>
   ) : null
+  // With a video the card has a second row: "Voir la vidéo" beside "+ Ajouter" (`has-video`).
+  const addonBumpClass = `checkout-addon checkout-bump${addonBump?.video ? ' has-video' : ''}`
   const addonBumpContent = addonBump ? (
     <>
-      {addonBump.image && !addonImageFailed && (
-        <img
-          src={addonBump.image}
-          alt=""
-          className="checkout-addon-image"
-          decoding="async"
-          onError={() => setAddonImageFailed(true)}
-        />
-      )}
+      {renderAddonImage(addonBump, false)}
       <div className="checkout-addon-info">
         <div className="checkout-bump-label">Offre spéciale</div>
         <div className="checkout-addon-name">{addonBump.name_fr}</div>
@@ -2241,7 +2286,15 @@ const PaymentPage = () => {
           {addonBump.list_price > addonBump.price && <s>{formatQtyOfferAmount(addonBump.list_price)}</s>}
         </div>
       </div>
-      <button type="button" className="checkout-bump-add" onClick={handleAddAddon}>+ Ajouter</button>
+      <div className="checkout-bump-actions">
+        {addonBump.video && (
+          <button type="button" className="checkout-bump-video" onClick={addonVideoDialog.open}>
+            <PlayIcon size={12} />
+            <span>Voir la vidéo</span>
+          </button>
+        )}
+        <button type="button" className="checkout-bump-add" onClick={() => handleAddAddon()}>+ Ajouter</button>
+      </div>
     </>
   ) : null
   const fullNameReady = userInfo.fullName.trim().length > 0 && !errors.fullName
@@ -2349,7 +2402,7 @@ const PaymentPage = () => {
                   </div>
                 </div>
                 {addon && <div className="checkout-addon inline-quantity-addon">{addonLineContent}</div>}
-                {addonBump && <div className="checkout-addon checkout-bump inline-quantity-addon">{addonBumpContent}</div>}
+                {addonBump && <div className={`${addonBumpClass} inline-quantity-addon`}>{addonBumpContent}</div>}
                 <div className="inline-quantity-total">
                   <span>Total</span>
                   {pricing.saved > 0 ? (
@@ -2728,7 +2781,7 @@ const PaymentPage = () => {
                   <div className="order-item-total">{displayAmount(totalPrice)} FCFA</div>
                 </div>
                 {addon && <div className="checkout-addon order-summary-addon">{addonLineContent}</div>}
-                {addonBump && <div className="checkout-addon checkout-bump order-summary-addon">{addonBumpContent}</div>}
+                {addonBump && <div className={`${addonBumpClass} order-summary-addon`}>{addonBumpContent}</div>}
                 
                 <div className="order-totals">
                   <div className="total-row">
@@ -2800,6 +2853,19 @@ const PaymentPage = () => {
           </div>
         )}
       </div>
+      {addonVideoDialog.isOpen && offeredAddon?.video && (
+        <AddonVideoDialog
+          video={offeredAddon.video}
+          name={offeredAddon.name_fr}
+          action={addonBump ? {
+            label: `+ Ajouter · +${formatQtyOfferAmount(addonBump.price)} FCFA`,
+            onClick: handleAddAddonFromVideo
+          } : null}
+          onClose={addonVideoDialog.close}
+          onPlay={() => trackAddonVideoEvent('product_video_play')}
+          onEnd={() => trackAddonVideoEvent('product_video_end')}
+        />
+      )}
     </div>
   )
 }
